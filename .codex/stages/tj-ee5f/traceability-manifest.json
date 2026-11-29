@@ -2,7 +2,7 @@
   "schema_version": "noor-e2e-traceability/v1",
   "goal_id": "tj-ee5f",
   "scope_source_digest": "12f0cc9c8c038f366096162dbac51e90746f38efb93b9f9feb29f1ea507cf732",
-  "source_set_digest": "dff3a44891d5998d51de4ebb7e83c17459e23550b1657b2a38b9a775daaf8c48",
+  "source_set_digest": "17b7f39f4351d1184c45d640ee955c2f3eab705ce64581f437c281f7d776f7d9",
   "precedence_order": [
     "current repository and runtime contracts",
     "original and updated requirements",
@@ -47,12 +47,12 @@
     },
     "runtime-truth": {
       "path": ".codex/handoff.md",
-      "content_digest": "8b3807342adaddc0c241664ed63a4e33483a653caaac2584b0d116e295208313",
+      "content_digest": "6884f791b1a9f0a31368c780443b7821fd86cc8e8d325129d3c5fdd2400fc929",
       "sections": [
         {
           "start_locator": "# Orchestrator Handoff",
           "end_locator": null,
-          "content_digest": "8b3807342adaddc0c241664ed63a4e33483a653caaac2584b0d116e295208313"
+          "content_digest": "6884f791b1a9f0a31368c780443b7821fd86cc8e8d325129d3c5fdd2400fc929"
         }
       ]
     },

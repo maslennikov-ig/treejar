@@ -5,8 +5,59 @@ import json
 import urllib.error
 import urllib.request
 
+import httpx
 import pytest
 from scripts.pilot.check_pilot import REMOTE_SCRIPT
+
+from src.core.config import settings
+
+
+@pytest.mark.parametrize(
+    ("state", "http_status", "expected"),
+    [
+        ("active", 200, "WAZZUP_CHANNEL_STATE: active"),
+        ("blocked", 200, 'ALERT: WAZZUP_CHANNEL_NOT_ACTIVE | state="blocked"'),
+        (
+            None,
+            200,
+            "ALERT: WAZZUP_CHANNEL_STATE_UNAVAILABLE | missing channel or state",
+        ),
+        ("active", 403, "ALERT: WAZZUP_CHANNEL_STATE_UNAVAILABLE | HTTPStatusError"),
+    ],
+)
+def test_pilot_reads_configured_wazzup_channel_state(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    state: str | None,
+    http_status: int,
+    expected: str,
+) -> None:
+    requests: list[httpx.Request] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        channels = [{"channelId": "other", "state": "active"}]
+        if state is not None:
+            channels.append({"channelId": "pilot", "state": state})
+        return httpx.Response(http_status, json=channels)
+
+    monkeypatch.setattr(settings, "wazzup_channel_id", "pilot")
+    monkeypatch.setattr(settings, "wazzup_api_key", "offline-test-key")
+    monkeypatch.setattr(settings, "wazzup_api_url", "https://wazzup.example/v3")
+    client_class = httpx.AsyncClient
+
+    def make_client(**kwargs: object) -> httpx.AsyncClient:
+        return client_class(transport=httpx.MockTransport(respond), **kwargs)
+
+    monkeypatch.setattr(httpx, "AsyncClient", make_client)
+    section = REMOTE_SCRIPT.split('echo "--- [2A] WAZZUP PILOT CHANNEL STATE ---"', 1)[
+        1
+    ]
+    code = section.split("<<'PY'\n", 1)[1].split("\nPY", 1)[0]
+    exec(compile(code, "pilot-wazzup-channel-state", "exec"), {})
+
+    assert capsys.readouterr().out.strip() == expected
+    assert [(req.method, req.url.path) for req in requests] == [("GET", "/v3/channels")]
 
 
 @pytest.mark.parametrize(

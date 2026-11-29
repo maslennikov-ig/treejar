@@ -77,6 +77,47 @@ echo "Client router (POST + node UA / 200) or non-scanner webhook requests:"
 printf '%s\n' "$NGINX_WAZZUP" | grep -v '" 401 .* "python-httpx/' | grep -v '"GET /api/v1/webhook/wazzup .* 404 ' | grep -v '^$' || echo "(none)"
 
 echo ""
+echo "--- [2A] WAZZUP PILOT CHANNEL STATE ---"
+if [ "$PILOT_PAUSED" = "true" ]; then
+  echo "WAZZUP_CHANNEL_STATE: skipped (pilot paused)"
+else
+  if ! docker exec -i noor-app-1 python3 - <<'PY'
+import asyncio
+import json
+
+import httpx
+from src.core.config import settings
+from src.integrations.messaging.wazzup import WazzupProvider
+
+
+async def main() -> None:
+    channel_id = settings.wazzup_channel_id
+    if not channel_id or not settings.wazzup_api_key:
+        print("ALERT: WAZZUP_CHANNEL_STATE_UNAVAILABLE | missing configuration")
+        return
+    try:
+        async with WazzupProvider() as provider, asyncio.timeout(12):
+            state = await provider.get_channel_state(channel_id)
+    except (httpx.HTTPError, TimeoutError, ValueError) as exc:
+        print(f"ALERT: WAZZUP_CHANNEL_STATE_UNAVAILABLE | {type(exc).__name__}")
+        return
+
+    if state is None:
+        print("ALERT: WAZZUP_CHANNEL_STATE_UNAVAILABLE | missing channel or state")
+    elif state == "active":
+        print("WAZZUP_CHANNEL_STATE: active")
+    else:
+        print(f"ALERT: WAZZUP_CHANNEL_NOT_ACTIVE | state={json.dumps(state)}")
+
+
+asyncio.run(main())
+PY
+  then
+    echo "ALERT: WAZZUP_CHANNEL_STATE_UNAVAILABLE | check failed"
+  fi
+fi
+
+echo ""
 echo "--- [2B] ODD-DAY ROUTER BLACKOUT & STICKY-LEAD BYPASS WATCHDOG ---"
 PILOT_CHANNEL_ID="$(docker exec noor-app-1 python3 -c 'from src.core.config import settings; print(settings.wazzup_channel_id or "")')"
 docker exec -i noor-db-1 sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -v pilot_paused="$1" -v watermark="$2" -v pilot_channel_id="$3" -P pager=off' -- "$PILOT_PAUSED" "$WATERMARK_UTC" "$PILOT_CHANNEL_ID" <<'SQL'
@@ -114,6 +155,8 @@ SELECT
   CASE
     WHEN b.is_odd_msk_day AND :'pilot_paused' <> 'true' AND st.shadow_inbound_msgs > 0 AND nt.noor_inbound_msgs = 0
       THEN 'ALERT: ODD_DAY_ROUTER_BLACKOUT'
+    WHEN b.is_odd_msk_day AND :'pilot_paused' <> 'true' AND st.shadow_inbound_msgs = 0 AND nt.noor_inbound_msgs = 0
+      THEN 'NO_TRAFFIC_TO_VERIFY'
     ELSE 'OK'
   END AS router_status,
   b.msk_date,

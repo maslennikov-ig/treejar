@@ -1,9 +1,13 @@
 # Orchestrator Handoff
 
-Updated: 2026-11-27
-Current branch: main (`tj-1baw` latency release verified at `a3c3eed2`; Nov 26 Nikita mirror fixes in this delivery)
+Updated: 2026-11-29
+Current branch: main
 Current stage id: tj-pdnm (Post-Pilot Stabilization, Optimization & Backlog Consolidation; `tj-pdnm.3`, `tj-pdnm.4`, `tj-pdnm.5` closed)
-Status: **LIVE PILOT ACTIVE (`2026-11-27`)** on `https://noor.starec.ai` (`anthropic/claude-sonnet-5.5`, `prose_guards_mode = "trust_model"`, `bot_enabled = true`): autonomous pilot monitor, Nikita QA report, Noor shift report, and `@adt_helper_bot` 1-tap approval daemon run on `80.74.28.160` (`/opt/adt-ops`) over SSH to `noor-server`.
+Status: **PILOT WHATSAPP CHANNEL BLOCKED IN WAZZUP (`2026-11-29`)**. Noor remains enabled at `https://noor.starec.ai` on `anthropic/claude-sonnet-5.5` with `prose_guards_mode = "trust_model"`. The pilot monitor, shift reports, and `@adt_helper_bot` approval daemon run from `/opt/adt-ops` over SSH to `noor-server`.
+
+## Nov 29 pilot channel outage (`tj-r62i`)
+
+Wazzup returned `blocked` for the pilot WhatsApp number. The webhook still points to `audit.treejartrading.ae` with message delivery subscribed. The monitor checks the configured channel's state directly and reports when traffic is insufficient to verify the router. The channel owner needs Wazzup support to investigate the block, then the client router owner needs to verify forwarding to Noor. The last accepted router request was Nov 25 at 17:54 MSK. Noor received zero of 134 inbound messages observed in the Nov 27 WhatsApp mirror.
 
 ## Nov 26 Nikita mirror (`tj-pf5x`, `tj-r62i`)
 
@@ -39,6 +43,7 @@ Noor now uses the model's recorded buyer unit count even before a catalog SKU ex
 - `tj-2pkk` (GH #54 `NOVO 1200`), `tj-4kot` (external ~50 req/min Zoho consumer), `tj-zc6k` (Wazzup external callback writer), `tj-ee5f.5`, `tj-gh21`, `tj-bt5p`, `tj-hye`: externally blocked; excluded from autonomous execution.
 - `tj-id6m.17` closed 2026-11-26: `AD-19`, `F12`, `AD-10` (backend-only) delivered in `tj-pdnm.3`; `P1-5`, `P1-3`, `P3-1`, `AD-09`, `AD-04`, `AD-10` UI toggle, `AD-12`, `AD-25`, `AD-34` declined/closed.
 - `tj-r62i` / `tj-z3hw`: External client router `audit.treejartrading.ae` ownership/eligibility pending for `*6890`, `*0933`, `*0698`, `*9658`, `*2731`.
+- `tj-r62i`: Wazzup channel restoration requires the channel owner and Wazzup support. Verify live client router forwarding once the channel returns to `active`.
 - `tj-uvld` & `tj-1baw`: AC02 provider coverage / delta activation and live validation of `tj-1baw` telemetry/I/O wins remain open in `tj-pdnm.2`.
 - `tj-ierv` / `tj-pdnm.1`: Missing owner facts for return window, warranty terms (incl. SkyLand/`AF 1200`), B2C website pickup, Ali's `chat_id`, catalog dimension conflicts (`LUMA 9786`, `NOVO 2400`), and `hub.starec.ai` phase-1 confirmation.
 

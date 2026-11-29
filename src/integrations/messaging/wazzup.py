@@ -180,11 +180,12 @@ class WazzupProvider(MessagingProvider):
     ) -> httpx.Response:
         """Make an authenticated request to Wazzup API with retries and backoff."""
         max_retries = 3
+        is_channel_lookup = method.upper() == "GET" and path == "/channels"
 
         for attempt in range(1, max_retries + 1):
             # Public read-only channel discovery does not need send permission.
             # All other requests fail closed, including direct _request callers.
-            if not (method.upper() == "GET" and path == "/channels"):
+            if not is_channel_lookup:
                 await require_wazzup_send(
                     self,
                     chat_id=(json or {}).get("chatId"),
@@ -200,9 +201,16 @@ class WazzupProvider(MessagingProvider):
                 return response
 
             except httpx.HTTPStatusError as e:
-                logger.error(
-                    "Wazzup HTTP error %s: %s", e.response.status_code, e.response.text
-                )
+                if is_channel_lookup:
+                    logger.error(
+                        "Wazzup channel lookup HTTP error %s", e.response.status_code
+                    )
+                else:
+                    logger.error(
+                        "Wazzup HTTP error %s: %s",
+                        e.response.status_code,
+                        e.response.text,
+                    )
                 # 429 Too Many Requests
                 if e.response.status_code == 429 and attempt < max_retries:
                     await asyncio.sleep(2**attempt)
@@ -533,6 +541,21 @@ class WazzupProvider(MessagingProvider):
         await self._record_outbound_echo_marker(provider_message_id=msg_id)
         return msg_id
 
+    async def _get_channel(self, channel_id: str) -> dict[str, Any] | None:
+        response = await self._request("GET", "/channels")
+        payload = response.json()
+        if isinstance(payload, list):
+            for channel in payload:
+                if isinstance(channel, dict) and channel.get("channelId") == channel_id:
+                    return channel
+        return None
+
+    async def get_channel_state(self, channel_id: str) -> str | None:
+        """Read the live channel state without consulting the phone cache."""
+        channel = await self._get_channel(channel_id)
+        state = channel.get("state") if channel is not None else None
+        return state if isinstance(state, str) and state else None
+
     async def resolve_channel_phone(self, channel_id: str) -> str | None:
         """Resolve a Wazzup channelId into a normalized plainId phone."""
         cache_key = (
@@ -559,36 +582,26 @@ class WazzupProvider(MessagingProvider):
             except Exception:
                 logger.debug("Wazzup channel phone Redis read failed", exc_info=True)
 
-        response = await self._request("GET", "/channels")
-        payload = response.json()
-        channels = payload if isinstance(payload, list) else []
-
-        for channel in channels:
-            if not isinstance(channel, dict):
-                continue
-            if channel.get("channelId") != channel_id:
-                continue
-            plain_id = channel.get("plainId")
-            if not isinstance(plain_id, str):
-                return None
-            normalized = normalize_channel_phone(plain_id)
-            if normalized:
-                _store_cached_channel_phone(cache_key, normalized)
-                if redis_client is not None:
-                    try:
-                        await redis_client.set(
-                            redis_key,
-                            normalized,
-                            ex=WAZZUP_CHANNEL_PHONE_CACHE_TTL_SECONDS,
-                        )
-                    except Exception:
-                        logger.debug(
-                            "Wazzup channel phone Redis write failed",
-                            exc_info=True,
-                        )
-            return normalized
-
-        return None
+        channel = await self._get_channel(channel_id)
+        plain_id = channel.get("plainId") if channel is not None else None
+        if not isinstance(plain_id, str):
+            return None
+        normalized = normalize_channel_phone(plain_id)
+        if normalized:
+            _store_cached_channel_phone(cache_key, normalized)
+            if redis_client is not None:
+                try:
+                    await redis_client.set(
+                        redis_key,
+                        normalized,
+                        ex=WAZZUP_CHANNEL_PHONE_CACHE_TTL_SECONDS,
+                    )
+                except Exception:
+                    logger.debug(
+                        "Wazzup channel phone Redis write failed",
+                        exc_info=True,
+                    )
+        return normalized
 
     async def __aenter__(self) -> WazzupProvider:
         return self
