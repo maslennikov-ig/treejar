@@ -13,6 +13,7 @@ from arq import Retry
 from sqlalchemy.dialects import postgresql
 
 from src.integrations.zoho_oauth import ZohoOAuthError
+from src.models.conversation import Conversation
 from src.models.system_config import SystemConfig
 from src.schemas.webhook import WazzupIncomingMessage
 from src.services.chat import (
@@ -106,6 +107,55 @@ def _processing_finalization_calls(
         and awaited.args[1] == 2
         and awaited.args[2] == processing_key
     ]
+
+
+@pytest.mark.asyncio
+async def test_shadow_takeover_commits_ownership_and_cancels_pending_quotation() -> (
+    None
+):
+    from src.services.chat import _process_batch_inner
+
+    conv = Conversation(
+        id=UUID(int=1),
+        phone="1234567890",
+        escalation_status="none",
+        metadata_={"inbound_channel_id": "chan-1", "pending_quotation": {"items": []}},
+    )
+    db = AsyncMock()
+    db.add = MagicMock()
+    db.execute.side_effect = [
+        MockResult(SystemConfig(key="bot_enabled", value=True)),
+        MockResult(conv),
+        MockResult([]),
+    ]
+    db.scalar.return_value = "manual_takeover"  # Accepted external echo in the mirror.
+    committed_states: list[tuple[str, dict[str, object]]] = []
+
+    async def capture_commit() -> None:
+        committed_states.append((conv.escalation_status, dict(conv.metadata_ or {})))
+
+    db.commit.side_effect = capture_commit
+    msg = WazzupIncomingMessage(
+        messageId="m-payment",
+        chatId=conv.phone,
+        chatType="whatsapp",
+        type="text",
+        text="Can I order three with a payment link?",
+        channelId="chan-1",
+    )
+    with (
+        patch("src.services.chat.settings.wazzup_channel_id", "chan-1"),
+        patch("src.services.chat.async_session_factory") as factory,
+        patch("src.services.chat.WazzupProvider") as provider,
+        patch("src.services.chat.process_message") as llm,
+    ):
+        factory.return_value.__aenter__.return_value = db
+        await _process_batch_inner(AsyncMock(), conv.phone, [msg.model_dump_json()])
+
+    llm.assert_not_awaited()
+    provider.return_value.__aenter__.return_value.send_text.assert_not_called()
+    assert committed_states[-1][0] == "manual_takeover"
+    assert "pending_quotation" not in committed_states[-1][1]
 
 
 @pytest.mark.asyncio
@@ -699,6 +749,7 @@ async def test_process_incoming_batch_new_conversation(
         text="Hi there",
         channelId="chan-1",
         timestamp=1704067200,
+        received_at=1704067202,
     )
     _seed_inbound_redis(mock_redis, [msg.model_dump_json()])
 
@@ -714,6 +765,9 @@ async def test_process_incoming_batch_new_conversation(
         ) as notify,
     ):
         await process_incoming_batch(ctx, chat_id)
+
+    created = next(obj for obj in added_objects if isinstance(obj, Conversation))
+    assert created.created_at == datetime(2024, 1, 1, 0, 0, 2)
 
     if capacity_limited:
         notify.assert_awaited_once()

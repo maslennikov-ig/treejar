@@ -4173,10 +4173,14 @@ async def test_tools_get_stock(
 
     from src.llm.engine import get_stock
 
+    db.execute.return_value.scalar_one_or_none.return_value = SimpleNamespace(
+        sku="CHAIR-01",
+        price=950.0,
+    )
     zoho.get_stock.return_value = {
         "sku": "CHAIR-01",
         "stock_on_hand": 25,
-        "rate": 1000.0,
+        "rate": None,
         "currency_code": "AED",
     }
     ctx = RunContext(
@@ -4187,6 +4191,7 @@ async def test_tools_get_stock(
     result = await get_stock(ctx, "CHAIR-01")
     assert isinstance(result, ToolReturn)
     assert "25 items available" in result.return_value
+    assert "950.00 AED" in result.return_value
     assert isinstance(result.content, str)
     assert (
         "treejar catalog price remains the customer-facing commercial truth"
@@ -4246,7 +4251,7 @@ async def test_get_stock_reuses_authoritative_snapshot_within_turn(
 
 
 @pytest.mark.asyncio
-async def test_tools_get_stock_returns_zoho_confirmed_price_and_stock(
+async def test_tools_get_stock_reports_warehouse_count_without_catalog_price(
     mock_deps: tuple[
         AsyncMock, Conversation, AsyncMock, AsyncMock, AsyncMock, AsyncMock, AsyncMock
     ],
@@ -4268,20 +4273,25 @@ async def test_tools_get_stock_returns_zoho_confirmed_price_and_stock(
     from src.llm.engine import get_stock
 
     zoho.get_stock.return_value = {
-        "sku": "CHAIR-01",
-        "stock_on_hand": 7,
-        "rate": 1073.0,
+        "sku": "GESS-777",
+        "stock_on_hand": 4,
+        "available_stock": 2,
+        "rate": 2580.0,
         "currency_code": "AED",
     }
     ctx = RunContext(
         deps=deps, retry=0, messages=[], prompt="", model=TestModel(), usage=RunUsage()
     )
 
-    result = await get_stock(ctx, "CHAIR-01")
+    result = await get_stock(ctx, "GESS-777")
 
     assert isinstance(result, str)
-    assert "7 items available" in result
-    assert "1073.00 AED" in result
+    assert "2 items available" in result
+    assert "2580" not in result
+    assert "catalog price" in result
+    assert "does not confirm showroom display or trial" in result
+    assert deps.stock_snapshots["gess-777"].available == 2
+    assert conv.metadata_["catalog_price_fail_closed"][-1]["sku"] == "GESS-777"
     assert deps.inventory_confirmed is True
 
 
@@ -4579,7 +4589,10 @@ async def test_tools_get_stock_does_not_alert_when_zoho_rate_differs_from_catalo
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("catalog_price", [None, 0.0, Decimal("0.00")])
+@pytest.mark.parametrize(
+    ("catalog_price", "is_active"),
+    [(None, True), (0.0, True), (Decimal("0.00"), True), (890.0, False)],
+)
 @patch(
     "src.integrations.notifications.escalation.notify_manager_escalation",
     new_callable=AsyncMock,
@@ -4587,6 +4600,7 @@ async def test_tools_get_stock_does_not_alert_when_zoho_rate_differs_from_catalo
 async def test_tools_get_stock_fails_closed_when_catalog_price_missing_or_zero(
     mock_notify_manager: AsyncMock,
     catalog_price: float | None,
+    is_active: bool,
     mock_deps: tuple[
         AsyncMock, Conversation, AsyncMock, AsyncMock, AsyncMock, AsyncMock, AsyncMock
     ],
@@ -4612,6 +4626,7 @@ async def test_tools_get_stock_fails_closed_when_catalog_price_missing_or_zero(
         sku="00-07024023",
         name_en="Catalog Table",
         price=catalog_price,
+        is_active=is_active,
         currency="AED",
         attributes={"treejar_slug": "catalog-table"},
         zoho_item_id=None,
@@ -4634,6 +4649,8 @@ async def test_tools_get_stock_fails_closed_when_catalog_price_missing_or_zero(
 
     result_text = result.return_value if isinstance(result, ToolReturn) else result
     assert "couldn't confirm a customer-facing catalog price" in result_text.lower()
+    assert "12 items available" in result_text
+    assert "890" not in result_text
     assert "685" not in result_text
     price_events = conv.metadata_["catalog_price_fail_closed"]
     assert price_events[-1]["sku"] == "00-07024023"
@@ -4641,12 +4658,15 @@ async def test_tools_get_stock_fails_closed_when_catalog_price_missing_or_zero(
         str(catalog_price) if isinstance(catalog_price, Decimal) else catalog_price
     )
     assert price_events[-1]["raw_catalog_price"] == expected_raw_price
-    assert price_events[-1]["issue"] == "missing_or_invalid_catalog_price"
+    assert price_events[-1]["issue"] == (
+        "missing_or_invalid_catalog_price" if is_active else "inactive_catalog_item"
+    )
     assert price_events[-1]["source"] == "treejar_catalog_price"
     json.dumps(conv.metadata_)
     mock_notify_manager.assert_not_awaited()
 
 
+@pytest.mark.parametrize("zoho_rate", [685.0, None])
 @pytest.mark.asyncio
 @patch("src.services.pdf.generator.generate_pdf", new_callable=AsyncMock)
 @patch("src.services.pdf.generator.render_quotation_html")
@@ -4660,6 +4680,7 @@ async def test_tools_create_quotation_sends_pdf_to_customer_when_price_is_safe(
     mock_notify_mismatch: AsyncMock,
     mock_render_html: MagicMock,
     mock_generate_pdf: AsyncMock,
+    zoho_rate: float | None,
     mock_deps: tuple[
         AsyncMock, Conversation, AsyncMock, AsyncMock, AsyncMock, AsyncMock, AsyncMock
     ],
@@ -4701,7 +4722,7 @@ async def test_tools_create_quotation_sends_pdf_to_customer_when_price_is_safe(
             "name": "Zoho Chair",
             "description": "Operational Zoho item",
             "stock_on_hand": 12,
-            "rate": 685.0,
+            "rate": zoho_rate,
             "currency_code": "AED",
         }
     ]
@@ -5636,7 +5657,16 @@ async def test_tools_create_quotation_blocks_catalog_only_item_without_escalatio
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("catalog_price", [None, 0.0, Decimal("0.00")])
+@pytest.mark.parametrize(
+    ("catalog_record", "catalog_price", "is_active"),
+    [
+        (False, None, False),
+        (True, None, True),
+        (True, 0.0, True),
+        (True, Decimal("0.00"), True),
+        (True, 890.0, False),
+    ],
+)
 @patch("src.services.pdf.generator.generate_pdf", new_callable=AsyncMock)
 @patch("src.services.pdf.generator.render_quotation_html")
 @patch(
@@ -5647,6 +5677,8 @@ async def test_tools_create_quotation_fails_closed_when_catalog_price_missing_or
     mock_notify_manager: AsyncMock,
     mock_render_html: MagicMock,
     mock_generate_pdf: AsyncMock,
+    catalog_record: bool,
+    is_active: bool,
     catalog_price: float | None,
     mock_deps: tuple[
         AsyncMock, Conversation, AsyncMock, AsyncMock, AsyncMock, AsyncMock, AsyncMock
@@ -5674,13 +5706,14 @@ async def test_tools_create_quotation_fails_closed_when_catalog_price_missing_or
         sku="00-07024023",
         name_en="Catalog Chair",
         price=catalog_price,
+        is_active=is_active,
         currency="AED",
         image_url=None,
         attributes={"treejar_slug": "catalog-chair"},
         zoho_item_id=None,
     )
     execute_result = MagicMock()
-    execute_result.scalar_one_or_none.return_value = product
+    execute_result.scalar_one_or_none.return_value = product if catalog_record else None
     db.execute.return_value = execute_result
     zoho.get_stock_bulk_fresh.return_value = [
         {
@@ -5714,7 +5747,12 @@ async def test_tools_create_quotation_fails_closed_when_catalog_price_missing_or
 
     assert "couldn't confirm a customer-facing catalog price" in result.lower()
     assert "685" not in result
+    zoho.find_customer_by_phone.assert_not_awaited()
     zoho.create_sale_order.assert_not_awaited()
+    mock_render_html.assert_not_called()
+    mock_generate_pdf.assert_not_awaited()
+    messaging.send_media.assert_not_awaited()
+    assert deps.quotation_created is False
     redis.setex.assert_not_awaited()
     price_events = conv.metadata_["catalog_price_fail_closed"]
     assert price_events[-1]["sku"] == "00-07024023"
@@ -5722,7 +5760,11 @@ async def test_tools_create_quotation_fails_closed_when_catalog_price_missing_or
         str(catalog_price) if isinstance(catalog_price, Decimal) else catalog_price
     )
     assert price_events[-1]["raw_catalog_price"] == expected_raw_price
-    assert price_events[-1]["issue"] == "missing_or_invalid_catalog_price"
+    assert price_events[-1]["issue"] == (
+        "inactive_catalog_item"
+        if catalog_record and not is_active
+        else "missing_or_invalid_catalog_price"
+    )
     assert price_events[-1]["source"] == "treejar_catalog_price"
     json.dumps(conv.metadata_)
     mock_notify_manager.assert_not_awaited()

@@ -639,12 +639,3 @@ class SalesOpportunityWriteResult:
     stage: str | None = None
     reused: bool = False
     error: str | None = None
-
-
-@dataclass(frozen=True)
-class CommercialPriceDecision:
-    unit_price: float
-    currency: str
-    source: Literal["catalog", "zoho", "unavailable"]
-    catalog_price: float | None
-    zoho_rate: float | None

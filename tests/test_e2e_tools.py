@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -67,13 +68,18 @@ def _make_conversation(
 def _make_deps(
     conv: Conversation,
     *,
+    catalog_product: Any = None,
     zoho_inventory: Any = None,
     zoho_crm: Any = None,
     messaging_client: Any = None,
     crm_context: dict[str, Any] | None = None,
 ) -> SalesDeps:
+    db = AsyncMock(spec=AsyncSession)
+    result = MagicMock()
+    result.scalar_one_or_none.return_value = catalog_product
+    db.execute.return_value = result
     return SalesDeps(
-        db=AsyncMock(spec=AsyncSession),
+        db=db,
         redis=AsyncMock(spec=Redis),
         conversation=conv,
         embedding_engine=AsyncMock(spec=EmbeddingEngine),
@@ -340,6 +346,7 @@ class TestCreateQuotation:
         _grant_quote_consent(conv)
         deps = _make_deps(
             conv,
+            catalog_product=SimpleNamespace(sku="CHAIR-01", price=500.0),
             zoho_inventory=mock_inv,
             messaging_client=mock_messaging,
             crm_context={"Segment": "Wholesale"},
@@ -473,6 +480,7 @@ class TestCreateQuotation:
         _grant_quote_consent(conv)
         deps = _make_deps(
             conv,
+            catalog_product=SimpleNamespace(sku="DESK-01", price=800.0),
             zoho_inventory=mock_inv,
             messaging_client=mock_messaging,
             crm_context={"Segment": "Unknown"},
@@ -538,6 +546,7 @@ class TestCreateQuotation:
         # No discount (Unknown segment) → rate stays 1000
         deps = _make_deps(
             conv,
+            catalog_product=SimpleNamespace(sku="TABLE-01", price=1000.0),
             zoho_inventory=mock_inv,
             messaging_client=mock_messaging,
             crm_context={"Segment": "Unknown"},

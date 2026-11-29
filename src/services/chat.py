@@ -12,13 +12,15 @@ from collections.abc import Mapping, Sequence
 from contextlib import suppress
 from contextvars import ContextVar
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
+from uuid import UUID
 
 import httpx
 from arq import Retry
 from pydantic import ValidationError
-from sqlalchemy import case, exists, func, or_, select
+from sqlalchemy import DateTime, Float, and_, case, cast, exists, func, or_, select
+from sqlalchemy.sql.selectable import Exists
 
 from src.core.config import settings
 from src.core.database import async_session_factory
@@ -31,8 +33,10 @@ from src.integrations.zoho_oauth import ZohoOAuthError
 from src.llm.conversation_summary import should_enqueue_conversation_summary_refresh
 from src.llm.engine import ProductMediaPayload, process_message
 from src.llm.response_runtime import dedupe_product_media
+from src.models.admin_action_audit import AdminActionAudit
 from src.models.conversation import Conversation
 from src.models.conversation_summary import ConversationSummary
+from src.models.escalation import Escalation
 from src.models.message import (
     Message,
     message_created_at_from_wazzup,
@@ -404,6 +408,116 @@ async def _queued_manager_message_waiting(redis: Any, queue_token: str) -> bool:
     return has_queued_manager_message(queued or [])
 
 
+def _shadow_manager_echo_exists(conv_id: UUID) -> Exists:
+    # Delivery/read callbacks may first arrive after a reset or manual release.
+    # Compare both first receipt and Wazzup's original message time in UTC.
+    stamp = ShadowWebhookEvent.provider_timestamp
+    provider_at = case(
+        (
+            stamp.op("~")(r"^[0-9]{10}(\.[0-9]+)?$"),
+            func.to_timestamp(cast(stamp, Float)),
+        ),
+        (
+            func.pg_input_is_valid(stamp, "timestamptz"),
+            cast(stamp, DateTime(timezone=True)),
+        ),
+    )
+    # The router also sends minute buckets with a millisecond sequence, e.g.
+    # 07:47:00.002Z received at 07:47:37. An event can be ruled out only
+    # when the entire provider minute precedes release; receipt is still exact.
+    provider_end = case(
+        (
+            stamp.like("%:00.___Z"),
+            func.date_trunc("minute", provider_at)
+            + timedelta(minutes=1, microseconds=-1),
+        ),
+        else_=provider_at,
+    )
+    event_at = func.least(
+        ShadowWebhookEvent.created_at, func.timezone("UTC", provider_end)
+    )
+    reset = Conversation.metadata_["reset_at"].as_string()
+    reset_at = case(
+        (
+            func.pg_input_is_valid(reset, "timestamptz"),
+            func.timezone("UTC", cast(reset, DateTime(timezone=True))),
+        ),
+    )
+    # These are the persisted release events from the admin conversation
+    # editor, escalation close, and Telegram reply/order-decision paths.
+    # Other conversation updates must not move the ownership boundary.
+    resumed_status = AdminActionAudit.after["escalation_status"].as_string()
+    admin_resumed = (
+        select(func.max(AdminActionAudit.created_at))
+        .where(
+            AdminActionAudit.entity_type == "conversation",
+            AdminActionAudit.entity_id == str(conv_id),
+            AdminActionAudit.action == "conversation.update",
+            resumed_status.in_(("none", "resolved")),
+            or_(
+                AdminActionAudit.before["escalation_status"].as_string()
+                != resumed_status,
+                and_(
+                    AdminActionAudit.before["status"].as_string() != "active",
+                    AdminActionAudit.after["status"].as_string() == "active",
+                ),
+            ),
+        )
+        .scalar_subquery()
+    )
+    escalation_resolved = (
+        select(func.max(Escalation.updated_at))
+        .where(
+            Escalation.conversation_id == conv_id,
+            Escalation.status.in_(("none", "resolved")),
+        )
+        .scalar_subquery()
+    )
+    telegram_resolved = (
+        select(func.max(Message.created_at))
+        .where(
+            Message.conversation_id == conv_id,
+            Message.role == "assistant",
+            Message.model.in_(("manager_reply", "manager_decision")),
+        )
+        .scalar_subquery()
+    )
+    ownership_start = func.greatest(
+        Conversation.created_at,
+        reset_at,
+        func.timezone("UTC", admin_resumed),
+        escalation_resolved,
+        telegram_resolved,
+    )
+    return exists(
+        select(1).where(
+            ShadowWebhookEvent.chat_id == Conversation.phone,
+            ShadowWebhookEvent.channel_id
+            == Conversation.metadata_["inbound_channel_id"].as_string(),
+            ShadowWebhookEvent.created_at >= Conversation.created_at,
+            event_at >= ownership_start,
+            ShadowWebhookEvent.is_echo.is_(True),
+            ShadowWebhookEvent.status.in_(("sent", "delivered", "read")),
+            or_(
+                ShadowWebhookEvent.text.is_not(None),
+                ShadowWebhookEvent.content_uri.is_not(None),
+            ),
+            or_(
+                ShadowWebhookEvent.text.is_(None),
+                ~ShadowWebhookEvent.text.ilike(
+                    f"%{WAZZUP_SYSTEM_AUTO_REPLY_SUBSTRING}%"
+                ),
+            ),
+            ~exists(
+                select(1).where(
+                    OutboundMessageAudit.provider_message_id
+                    == ShadowWebhookEvent.message_id
+                )
+            ),
+        )
+    )
+
+
 async def _manager_takeover_active(
     redis: Any,
     db: Any,
@@ -419,36 +533,13 @@ async def _manager_takeover_active(
     conv_id = getattr(conv, "id", None)
     if conv_id is not None:
         try:
-            external_echo_exists = exists(
-                select(1).where(
-                    ShadowWebhookEvent.chat_id == Conversation.phone,
-                    ShadowWebhookEvent.is_echo.is_(True),
-                    ShadowWebhookEvent.status.in_(("sent", "delivered", "read")),
-                    or_(
-                        ShadowWebhookEvent.text.is_not(None),
-                        ShadowWebhookEvent.content_uri.is_not(None),
-                    ),
-                    or_(
-                        ShadowWebhookEvent.text.is_(None),
-                        ~ShadowWebhookEvent.text.ilike(
-                            f"%{WAZZUP_SYSTEM_AUTO_REPLY_SUBSTRING}%"
-                        ),
-                    ),
-                    ~exists(
-                        select(1).where(
-                            OutboundMessageAudit.provider_message_id
-                            == ShadowWebhookEvent.message_id
-                        )
-                    ),
-                )
-            )
             fresh_status = await db.scalar(
                 select(
                     case(
                         (
                             or_(
                                 Conversation.escalation_status == "manual_takeover",
-                                external_echo_exists,
+                                _shadow_manager_echo_exists(conv_id),
                             ),
                             "manual_takeover",
                         ),
@@ -457,7 +548,6 @@ async def _manager_takeover_active(
                 ).where(Conversation.id == conv_id)
             )
             if fresh_status == "manual_takeover":
-                conv.escalation_status = "manual_takeover"
                 return True
         except Exception:
             logger.debug(
@@ -465,6 +555,21 @@ async def _manager_takeover_active(
                 exc_info=True,
             )
     return False
+
+
+def _record_manual_takeover(
+    conv: Conversation, *, manager_message_at: datetime | None = None
+) -> None:
+    """Cancel outstanding bot actions when a human owns the conversation."""
+    conv.escalation_status = "manual_takeover"
+    metadata = clear_assistant_proposal(
+        conv.metadata_ if isinstance(conv.metadata_, dict) else None
+    )
+    if manager_message_at is not None:
+        metadata["last_manager_message_at"] = manager_message_at.isoformat()
+    metadata.pop("pending_quotation", None)
+    metadata.pop(_PROVIDER_CAPACITY_NOTICE_KEY, None)
+    conv.metadata_ = metadata
 
 
 _RUNTIME_MANAGER_ALERT_METADATA_KEYS = (
@@ -1028,6 +1133,8 @@ async def _send_deferred_product_media(
                 redis, db, queue_token=queue_token, conv=conv
             )
         ):
+            _record_manual_takeover(conv)
+            await db.commit()
             logger.info(
                 "Stopping deferred product media: manager takeover detected: "
                 "conversation_ref=%s",
@@ -1488,28 +1595,9 @@ async def _process_batch_inner(
     channel_id = expected_channel
     inbound_channel_phone: str | None = None
 
-    # Determine roles for each message
-    has_manager_message = any(_determine_role(m) == "manager" for m in messages)
-    manager_name = next(
-        (
-            m.authorName
-            for m in messages
-            if _determine_role(m) == "manager" and m.authorName
-        ),
-        None,
-    )
-    combined_text = "\n".join(m.text for m in messages if m.text)
-    source_message_id = next(
-        (
-            m.messageId
-            for m in reversed(messages)
-            if m.messageId and _determine_role(m) == "user"
-        ),
-        None,
-    )
-
     # Read customer photos and documents into text so the turn can see them.
     media_notes: dict[str, CustomerMediaNote] = {}
+    media_text: dict[str, str] = {}
     customer_media = [
         m
         for m in messages
@@ -1550,12 +1638,6 @@ async def _process_batch_inner(
             **saved_media_text,
             **{k: v.content for k, v in media_notes.items()},
         }
-        combined_text = "\n".join(
-            media_text.get(m.messageId or "", m.text or "")
-            for m in messages
-            if m.messageId in media_text or m.text
-        )
-
     # Check for audio/voice messages and transcribe them
     audio_results: dict[str, _AudioProcessingResult] = {}
     audio_messages = [
@@ -1563,8 +1645,6 @@ async def _process_batch_inner(
         for m in messages
         if m.type in ("audio", "voice") and (m.contentUri or (m.media and m.media.url))
     ]
-
-    should_send_voice_fallback = False
 
     if audio_messages:
         await _ensure_side_effect_guard()
@@ -1701,47 +1781,15 @@ async def _process_batch_inner(
                 ]
                 results = await asyncio.gather(*tasks)
 
-            transcriptions: list[str] = []
             for msg_id, audio_result_item in results:
                 if msg_id and audio_result_item is not None:
                     audio_results[msg_id] = audio_result_item
-                if (
-                    audio_result_item is not None
-                    and audio_result_item.transcription
-                    and not audio_result_item.failed
-                ):
-                    transcriptions.append(audio_result_item.transcription)
-
-            if transcriptions:
-                transcription_text = "\n".join(transcriptions)
-                combined_text = (
-                    transcription_text
-                    if not combined_text.strip()
-                    else f"{combined_text}\n{transcription_text}"
-                )
-            failed_transcription_text = "\n".join(
-                audio_result.transcription
-                for audio_result in audio_results.values()
-                if audio_result.failed
-            )
-            if failed_transcription_text and not combined_text.strip():
-                combined_text = failed_transcription_text
-            should_send_voice_fallback = (
-                not has_manager_message
-                and bool(failed_transcription_text)
-                and combined_text == failed_transcription_text
-            )
-
         except Exception as exc:
             logger.warning(
                 "Unexpected audio batch processing error: batch_ref=%s error_type=%s",
                 batch_ref,
                 type(exc).__name__,
             )
-
-    if not combined_text.strip() and not has_manager_message:
-        logger.warning("No text content in batch: batch_ref=%s", batch_ref)
-        return
 
     async with async_session_factory() as db:
         # 0a. Defense-in-depth: if a Wazzup status='sent' echo slipped past the
@@ -1782,28 +1830,48 @@ async def _process_batch_inner(
                         batch_ref,
                     )
                     return
-                has_manager_message = any(
-                    _determine_role(m) == "manager" for m in messages
-                )
-                manager_name = next(
-                    (
-                        m.authorName
-                        for m in messages
-                        if _determine_role(m) == "manager" and m.authorName
-                    ),
-                    None,
-                )
-                combined_text = "\n".join(m.text for m in messages if m.text)
-                if not combined_text.strip() and not has_manager_message:
-                    return
-                source_message_id = next(
-                    (
-                        m.messageId
-                        for m in reversed(messages)
-                        if m.messageId and _determine_role(m) == "user"
-                    ),
-                    None,
-                )
+        # Determine roles for each message
+        has_manager_message = any(_determine_role(m) == "manager" for m in messages)
+        manager_name = next(
+            (
+                m.authorName
+                for m in messages
+                if _determine_role(m) == "manager" and m.authorName
+            ),
+            None,
+        )
+        source_message_id = next(
+            (
+                m.messageId
+                for m in reversed(messages)
+                if m.messageId and _determine_role(m) == "user"
+            ),
+            None,
+        )
+
+        # Assemble the turn from the surviving messages and their readings once.
+        # Raw Wazzup text may be empty or just the filename for an attachment.
+        turn_parts = [
+            media_text.get(m.messageId, m.text or "")
+            for m in messages
+            if m.messageId in media_text or m.text
+        ]
+        surviving_audio = [
+            audio_results[m.messageId] for m in messages if m.messageId in audio_results
+        ]
+        turn_parts.extend(
+            a.transcription for a in surviving_audio if not a.failed and a.transcription
+        )
+        combined_text = "\n".join(turn_parts)
+        should_send_voice_fallback = False
+        if not combined_text.strip():
+            combined_text = "\n".join(
+                a.transcription for a in surviving_audio if a.failed and a.transcription
+            )
+            should_send_voice_fallback = bool(combined_text) and not has_manager_message
+        if not combined_text.strip() and not has_manager_message:
+            logger.warning("No text content in batch: batch_ref=%s", batch_ref)
+            return
 
         # 0. Check if bot is enabled (fail-closed, matching outbound_safety.py)
         cfg_stmt = select(SystemConfig).where(SystemConfig.key == "bot_enabled")
@@ -1864,7 +1932,15 @@ async def _process_batch_inner(
 
         if not conv:
             logger.info("Creating new conversation: batch_ref=%s", batch_ref)
-            conv = Conversation(phone=chat_id)
+            # The first inbound receipt starts this conversation. A manager
+            # can write during the grace interval before the worker inserts it.
+            first_receipt = min(
+                _coerce_utc_datetime(getattr(m, "received_at", None)) or now_utc
+                for m in messages
+            )
+            conv = Conversation(
+                phone=chat_id, created_at=first_receipt.replace(tzinfo=None)
+            )
             db.add(conv)
             await db.flush()
 
@@ -1908,20 +1984,13 @@ async def _process_batch_inner(
             # manual_takeover status, which stays silent instead of sending
             # the PENDING fallback reply or calling the LLM.
             if has_manager_message:
-                metadata = (
-                    dict(conv.metadata_) if isinstance(conv.metadata_, dict) else {}
-                )
-                metadata["last_manager_message_at"] = datetime.now(UTC).isoformat()
-                metadata.pop("pending_quotation", None)
-                metadata.pop(_PROVIDER_CAPACITY_NOTICE_KEY, None)
-                conv.metadata_ = metadata
                 if conv.escalation_status != "manual_takeover":
-                    conv.escalation_status = "manual_takeover"
                     logger.info(
                         "Manual takeover activated: batch_ref=%s manager_present=%s",
                         batch_ref,
                         bool(manager_name),
                     )
+                _record_manual_takeover(conv, manager_message_at=datetime.now(UTC))
 
             # 3. Save incoming messages (deduplicate by wazzup_message_id)
             message_ids = [m.messageId for m in messages if m.messageId]
@@ -2015,7 +2084,7 @@ async def _process_batch_inner(
                 redis, db, queue_token=queue_token, conv=conv
             ):
                 if conv.escalation_status != "manual_takeover":
-                    conv.escalation_status = "manual_takeover"
+                    _record_manual_takeover(conv)
                     await db.commit()
                 await _notify_stale_manual_takeover_followup(conv, combined_text, redis)
                 logger.info(
@@ -2151,8 +2220,7 @@ async def _process_batch_inner(
                     if await _manager_takeover_active(
                         redis, db, queue_token=queue_token, conv=conv
                     ):
-                        conv.escalation_status = "manual_takeover"
-                        conv.metadata_ = clear_assistant_proposal(conv.metadata_)
+                        _record_manual_takeover(conv)
                         await db.commit()
                         logger.info(
                             "Manager takeover detected during LLM timeout; "
@@ -2195,8 +2263,7 @@ async def _process_batch_inner(
                 if await _manager_takeover_active(
                     redis, db, queue_token=queue_token, conv=conv
                 ):
-                    conv.escalation_status = "manual_takeover"
-                    conv.metadata_ = clear_assistant_proposal(conv.metadata_)
+                    _record_manual_takeover(conv)
                     await db.commit()
                     logger.info(
                         "Manager takeover detected during LLM generation; "

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import time
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
@@ -85,7 +86,15 @@ async def test_quote_preserves_distinct_exact_skus_with_same_casefold() -> None:
         item("A", 5, item_id="first"),
         item("a", 5, item_id="second"),
     ]
+    catalog = {
+        "A": SimpleNamespace(sku="A", price=100.0),
+        "a": SimpleNamespace(sku="a", price=120.0),
+    }
     with (
+        patch(
+            "src.llm.engine._find_catalog_product_by_sku",
+            new=AsyncMock(side_effect=lambda db, sku: catalog[sku]),
+        ),
         patch(
             "src.services.pdf.generator.generate_pdf", AsyncMock(return_value=b"pdf")
         ),
@@ -97,6 +106,7 @@ async def test_quote_preserves_distinct_exact_skus_with_same_casefold() -> None:
         )
     payload = inventory.create_sale_order.await_args.kwargs
     assert [row["item_id"] for row in payload["items"]] == ["first", "second"]
+    assert [row["rate"] for row in payload["items"]] == [100.0, 120.0]
     assert messaging.send_media.await_count == 1
 
 

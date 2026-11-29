@@ -14,6 +14,7 @@ provider:
 from __future__ import annotations
 
 from copy import deepcopy
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
@@ -139,6 +140,11 @@ async def _turn(
     with (
         patch.object(engine, "build_message_history", AsyncMock(return_value=history)),
         patch("src.core.config.get_system_config", side_effect=_config),
+        patch.object(
+            engine,
+            "_find_catalog_product_by_sku",
+            AsyncMock(return_value=SimpleNamespace(sku=LUMA, price=1883.0)),
+        ),
         patch("src.rag.pipeline.search_knowledge", AsyncMock(return_value=[])),
         patch.object(engine, "search_behavior_rules", AsyncMock(return_value=[])),
         patch.object(

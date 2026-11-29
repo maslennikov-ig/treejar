@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import UTC
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -389,6 +390,13 @@ class TestScenario3QuotationFlow:
             crm_context={"Segment": "Unknown"},
         )
         deps.redis = mock_redis
+
+        catalog_result = MagicMock()
+        catalog_result.scalar_one_or_none.return_value = SimpleNamespace(
+            sku="CHAIR-01",
+            price=800.0,
+        )
+        deps.db.execute.return_value = catalog_result
 
         with sales_agent.override(model=FunctionModel(model_fn)):
             result = await sales_agent.run(
@@ -936,6 +944,11 @@ class TestScenario7OrderHandoffGuard:
         conv = _mock_conversation(SalesStage.NEEDS_ANALYSIS, customer_name="Sarah")
         db = AsyncMock(spec=AsyncSession)
         db.get.return_value = conv
+        catalog_result = MagicMock()
+        catalog_result.scalar_one_or_none.return_value = (
+            mock_search.return_value.products[0]
+        )
+        db.execute.return_value = catalog_result
         redis = AsyncMock(spec=Redis)
         zoho = AsyncMock(spec=ZohoInventoryClient)
         zoho.get_stock.return_value = {

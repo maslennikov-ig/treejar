@@ -386,25 +386,61 @@ async def test_oversized_pdf_records_the_limit_without_calling_vision() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("with_self_echo", [False, True])
 @pytest.mark.parametrize("already_stored", [False, True])
-async def test_photo_batch_reaches_the_turn_without_reading_it_twice(
+@pytest.mark.parametrize(
+    ("kind", "raw_text", "description", "follow_up"),
+    [
+        ("image", "", "Payment receipt shows AED 200.", "When will my order arrive?"),
+        (
+            "document",
+            "order.pdf",
+            "Quotation Q-100 lists three chairs.",
+            "When will the chairs arrive?",
+        ),
+        ("document", "order.pdf", "Quotation Q-100 lists three chairs.", ""),
+        ("video", "", None, ""),
+    ],
+)
+async def test_attachment_reaches_turn_and_keeps_its_reading(
+    with_self_echo: bool,
     already_stored: bool,
+    kind: str,
+    raw_text: str,
+    description: str | None,
+    follow_up: str,
 ) -> None:
-    """An initial and a requeued turn both see the same attachment evidence."""
-
     redis = _FakeRedis()
     queue_key = inbound_queue_key(inbound_chat_reference(CHAT_ID))
-    redis.lists[queue_key].append(
-        _image_message("img-1", url="https://cdn.wazzup24.com/a.jpg").model_dump_json()
+    attachment = WazzupIncomingMessage(
+        messageId="attachment",
+        type=kind,
+        text=raw_text,
+        chatId=CHAT_ID,
+        contentUri="https://store.wazzup24.com/media",
+        channelId=CHANNEL_ID,
     )
-    redis.lists[queue_key].append(
-        WazzupIncomingMessage(
-            messageId="txt-1",
-            chatId=CHAT_ID,
-            text="This type of lock available with you?",
-            channelId=CHANNEL_ID,
-        ).model_dump_json()
-    )
+    redis.lists[queue_key].append(attachment.model_dump_json())
+    if follow_up:
+        redis.lists[queue_key].append(
+            WazzupIncomingMessage(
+                messageId="txt-1",
+                chatId=CHAT_ID,
+                text=follow_up,
+                channelId=CHANNEL_ID,
+            ).model_dump_json()
+        )
+    if with_self_echo:
+        redis.lists[queue_key].append(
+            WazzupIncomingMessage(
+                messageId="self-echo",
+                chatId=CHAT_ID,
+                text="Prior reply",
+                channelId=CHANNEL_ID,
+                isEcho=True,
+                status="delivered",
+            ).model_dump_json()
+        )
     conversation = Conversation(
         id=uuid.uuid4(),
         phone=CHAT_ID,
@@ -416,12 +452,12 @@ async def test_photo_batch_reaches_the_turn_without_reading_it_twice(
     added: list[object] = []
     session.add = MagicMock(side_effect=added.append)
     note = CustomerMediaNote(
-        content="[The customer sent a photo. The photo shows: A round cabinet lock.]",
-        read=True,
-        tokens_in=900,
-        tokens_out=20,
-        cost=0.001,
-        model="anthropic/claude-haiku-5.5",
+        content=format_media_note(
+            message_type=kind, caption=raw_text, description=description
+        ),
+        read=description is not None,
+        cost=0.001 if description else None,
+        model="anthropic/claude-haiku-5.5" if description else None,
     )
 
     def execute(statement: Any) -> MagicMock:
@@ -434,20 +470,20 @@ async def test_photo_batch_reaches_the_turn_without_reading_it_twice(
         result.scalars.return_value.first.return_value = None
         if "wazzup_message_id" in str(statement):
             result.tuples.return_value.all.return_value = (
-                [("img-1", note.content)] if already_stored else []
+                [("attachment", note.content)] if already_stored else []
             )
             result.scalars.return_value.all.return_value = (
-                ["img-1"] if already_stored else []
+                ["attachment"] if already_stored else []
             )
         else:
             result.scalars.return_value.all.return_value = [conversation]
         return result
 
     session.execute.side_effect = execute
-    read_media = AsyncMock(return_value={"img-1": note})
+    read_media = AsyncMock(return_value={"attachment": note})
     process_message = AsyncMock(
         return_value=LLMResponse(
-            text="That is a round cabinet lock.",
+            text="I will check your order.",
             tokens_in=1,
             tokens_out=1,
             cost=0.0,
@@ -461,6 +497,10 @@ async def test_photo_batch_reaches_the_turn_without_reading_it_twice(
         patch("src.services.chat.settings.wazzup_channel_id", CHANNEL_ID),
         patch("src.services.chat.async_session_factory") as session_factory,
         patch("src.services.chat.process_message", process_message),
+        patch(
+            "src.services.chat.find_noor_outbound_audit_matches",
+            AsyncMock(return_value=({"self-echo"}, set())),
+        ),
         patch("src.services.chat.read_customer_media", read_media),
         patch("src.services.chat.WazzupProvider") as provider_cls,
         patch("src.services.chat.ZohoInventoryClient") as inventory_cls,
@@ -481,10 +521,7 @@ async def test_photo_batch_reaches_the_turn_without_reading_it_twice(
         await process_incoming_batch({"redis": redis}, inbound_chat_reference(CHAT_ID))
 
     combined = process_message.await_args.kwargs["combined_text"]
-    assert combined.startswith(
-        "[The customer sent a photo. The photo shows: A round cabinet lock.]"
-    )
-    assert combined.endswith("This type of lock available with you?")
+    assert combined == "\n".join(filter(None, (note.content, follow_up)))
     stored = {
         item.wazzup_message_id: item
         for item in added
@@ -492,16 +529,14 @@ async def test_photo_batch_reaches_the_turn_without_reading_it_twice(
     }
     if already_stored:
         read_media.assert_not_awaited()
-        assert "img-1" not in stored
+        assert "attachment" not in stored
         return
 
     read_media.assert_awaited_once()
-    assert stored["img-1"].content == note.content
-    assert stored["img-1"].message_type == "image"
-    assert (stored["img-1"].cost, stored["img-1"].model) == (
-        0.001,
-        "anthropic/claude-haiku-5.5",
-    )
+    assert stored["attachment"].content == note.content
+    assert stored["attachment"].message_type == kind
+    assert stored["attachment"].cost == note.cost
+    assert stored["attachment"].model == note.model
 
 
 def test_media_note_does_not_hide_an_arabic_caption() -> None:

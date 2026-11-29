@@ -2,7 +2,7 @@
   "schema_version": "noor-e2e-traceability/v1",
   "goal_id": "tj-ee5f",
   "scope_source_digest": "12f0cc9c8c038f366096162dbac51e90746f38efb93b9f9feb29f1ea507cf732",
-  "source_set_digest": "17b7f39f4351d1184c45d640ee955c2f3eab705ce64581f437c281f7d776f7d9",
+  "source_set_digest": "f66158a872fdba80cf690494211a77a191d16e25712911a08b01acb63c24dec5",
   "precedence_order": [
     "current repository and runtime contracts",
     "original and updated requirements",
@@ -47,12 +47,12 @@
     },
     "runtime-truth": {
       "path": ".codex/handoff.md",
-      "content_digest": "6884f791b1a9f0a31368c780443b7821fd86cc8e8d325129d3c5fdd2400fc929",
+      "content_digest": "3cd72518d822525603fb124e5ffe412aaad9b02fb3a39ae56948ca6cd4036043",
       "sections": [
         {
           "start_locator": "# Orchestrator Handoff",
           "end_locator": null,
-          "content_digest": "6884f791b1a9f0a31368c780443b7821fd86cc8e8d325129d3c5fdd2400fc929"
+          "content_digest": "3cd72518d822525603fb124e5ffe412aaad9b02fb3a39ae56948ca6cd4036043"
         }
       ]
     },
@@ -179,12 +179,12 @@
     },
     "grounding-policy": {
       "path": "src/llm/communication_policy.py",
-      "content_digest": "0bcd555d2c3bb76ac1c7ae1055cf6811daaeb10f5ea148f9b96d20be3af539b9",
+      "content_digest": "d88a718617e995d11ebf9445eb4f9ed0d9f749e34996d8aa7a603be453272934",
       "sections": [
         {
           "start_locator": "\"\"\"Compact runtime policy derived from the client dialogue rules.\"\"\"",
           "end_locator": null,
-          "content_digest": "0bcd555d2c3bb76ac1c7ae1055cf6811daaeb10f5ea148f9b96d20be3af539b9"
+          "content_digest": "d88a718617e995d11ebf9445eb4f9ed0d9f749e34996d8aa7a603be453272934"
         }
       ]
     },

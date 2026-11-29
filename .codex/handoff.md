@@ -9,11 +9,11 @@ Status: **PILOT WHATSAPP CHANNEL BLOCKED IN WAZZUP (`2026-11-29`)**. Noor remain
 
 Wazzup returned `blocked` for the pilot WhatsApp number. The webhook still points to `audit.treejartrading.ae` with message delivery subscribed. The monitor checks the configured channel's state directly and reports when traffic is insufficient to verify the router. The channel owner needs Wazzup support to investigate the block, then the client router owner needs to verify forwarding to Noor. The last accepted router request was Nov 25 at 17:54 MSK. Noor received zero of 134 inbound messages observed in the Nov 27 WhatsApp mirror.
 
-## Nov 26 Nikita mirror (`tj-pf5x`, `tj-r62i`)
+## Nov 28 Nikita QA and Noor mirror (`tj-pf5x`, `tj-r62i`)
 
-The 10:15 MSK cut contains 13 even-window chats and 19 adjacent odd-window chats. Three sticky Noor chats were already under human control. The client router forwarded no Nov 27 user turns by the cut. Sales has the urgent cabinet/delivery and folding-furniture requests. The 384-chair sourcing enquiry still needs a human response.
+No WhatsApp events were visible on Nov 28 MSK. The Nov 29 10:15 cut contains nine Nov 27 non-Noor chats (50 incoming messages, 58 echoes). Sales priorities are the AED 105.30 difference between a Stripe payment receipt and an invoice, delivery of three paid chairs, and unanswered purchase inquiries. Sales answered the earlier 384-chair request. The masked evidence and client draft are local to the pilot runner.
 
-Noor now uses the model's recorded buyer unit count even before a catalog SKU exists, reads quantities from the canonical dialogue state, and keeps supplier MOQ out of wholesale, deal and quotation actions. A later genuine purchase can reopen the sales path. Compact model references such as CH245 receive verified line arithmetic. Routing ownership remains with the client. The local report state holds the masked shift evidence and verified deployment.
+Noor preserves customer attachments when suppressing its own echoes and uses order documents and receipts as evidence of what they show. A manager takeover cancels pending bot actions. Payment links, fees and order-specific terms require evidence beyond a successful referral. For an exact model, warehouse availability and showroom display are distinct. Customer prices and quotation lines require a valid Treejar catalog price, including when Zoho alone has the SKU. The prior model-recorded bulk-quantity and supplier-MOQ rules still apply.
 
 ## Master Epic `tj-pdnm` Consolidation (`2026-11-26..27`)
 - **Stream 4 (`tj-pdnm.4`) — Closed**: Audited August 2026 pre-pilot eval backlog against live `anthropic/claude-sonnet-5.5` + `prose_guards_mode = "trust_model"`. Closed `tj-vz7o` (13/13 children complete), `tj-wvuk`, `tj-c58g`, `tj-2f1u`, `tj-gwg1`, and `tj-jlx4` as superseded with concrete code/doc evidence, and closed `tj-1786710875876-43-79ae060f` as duplicate of canonical externally blocked GH #54 issue `tj-2pkk`.
@@ -54,5 +54,5 @@ Recommended action: Monitor the read-only `snapshot-watch.py` observer on `noor-
 ## Starter prompt for next orchestrator
 Use $orchestrator-stage for Beads epic `tj-pdnm` (`tj-pdnm.1` / `tj-pdnm.2`). Read `.codex/orchestrator.toml`, `.codex/handoff.md`, and `bd show tj-pdnm` before acting; inspect `snapshot-watch` output on `noor-server` and live `noor_chat_latency` telemetry before any delta activation.
 
-docs-reviewed: updated - current pilot handoff covers the Nov 26 commercial QA, routing and Noor action-policy checks.
+docs-reviewed: updated - current pilot handoff covers Nov 28 channel visibility, Nov 27 sales follow-ups and the matching Noor checks.
 graph-reviewed: no-change-needed - no enabled task-owned graph; ordinary code navigation used.

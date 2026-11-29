@@ -10,8 +10,11 @@ about what actually changed. `tj-feet` hit this twice on 2026-08-05 and re-pinne
 by hand both times.
 
 Regenerate the manifest from the repository root after the final handoff edit.
-For a pilot QA delivery, run the write command after editing the handoff,
-verify it with `--check`, and commit the regenerated manifest with the handoff.
+For a pilot QA delivery, re-pin after the final handoff edit. If the fix
+also intentionally changes a registered runtime policy, name its source in
+the same command (for example, `--source grounding-policy` for a change to
+the commercial permissions). Verify those same sources with `--check` and
+commit the regenerated manifest with the handoff.
 
 The narrowness is the safety property. Only the paths the repository contract
 itself declares mutable are re-pinned; a frozen requirement, a scenario set or
@@ -161,7 +164,11 @@ def repin(
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--stage", default="tj-ee5f")
-    parser.add_argument("--check", action="store_true")
+    parser.add_argument(
+        "--check",
+        action="store_true",
+        help="verify the current handoff and contract pins without editing the manifest",
+    )
     parser.add_argument(
         "--source",
         action="append",

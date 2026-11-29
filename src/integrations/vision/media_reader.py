@@ -84,7 +84,11 @@ quotation, an invoice, a CV, a screenshot, or something else.
 - For furniture: item type, configuration (seats, L-shape, partitions), \
 features (cabinet, drawers, pedestal, lock, wheels), materials, colours, and \
 any visible dimensions, model codes, brand marks or quantities.
-- For a document: its purpose and the key lines (items with quantities and \
+- For a quotation, invoice, or payment receipt (including screenshots), \
+copy the visible document type, exact reference, items, quantities, currency, \
+total and any stated payment or delivery status. Keep a quoted total distinct \
+from a paid amount. Never infer that a payment cleared or goods shipped.
+- For other documents: their purpose and key lines (items with quantities and \
 sizes, totals, the applicant's role).
 - For a request table in a photo or PDF, pair each requested item with its \
 quantity as "item (Qty: N)" once per row. Keep dimensions, prices, available \

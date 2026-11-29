@@ -186,10 +186,13 @@ COMMERCIAL_CAPABILITIES: dict[str, CommercialCapability] = {
     ),
     "payment_terms": CommercialCapability(
         mode="manager_required",
-        source="ratified permission list row 18; manager escalation result",
+        source="ratified permission list row 18; docs/faq.md question 17",
         instruction=(
-            "State payment terms or promise an invoice after the escalation tool "
-            "succeeds, as the manager's commitment."
+            "Explain published payment methods from the injected FAQ. Leave "
+            "payment links, invoices, card fees and payment confirmation to "
+            "the manager. A successful escalation confirms the referral only. "
+            "State order-specific terms only from a documented manager decision "
+            "or the issued invoice."
         ),
     ),
     "warranty_after_sales": CommercialCapability(

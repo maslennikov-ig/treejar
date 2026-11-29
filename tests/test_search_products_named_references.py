@@ -25,6 +25,7 @@ from src.llm.catalog_planning import (
     CatalogPlanningContext,
     _catalog_search_query_with_constraints,
     _product_search_response_contract,
+    _search_budget_fallback_contract,
 )
 from src.llm.engine import SalesDeps, search_products
 from src.models.conversation import Conversation
@@ -305,6 +306,18 @@ async def test_contracts_drop_the_stray_caveat_and_generic_has_none() -> None:
     assert "no exact item to confirm" in generic
     assert "invent" in generic
     assert "next action" in generic
+
+
+def test_exact_code_stock_lookup_survives_a_catalog_miss_or_search_limit() -> None:
+    for kind in ("empty", "missing", "nearby"):
+        contract = _product_search_response_contract(match_kind=kind)
+        assert "get_stock with that code" in contract
+
+    for prior_results_seen in (True, False):
+        fallback = _search_budget_fallback_contract(
+            prior_results_seen=prior_results_seen
+        )
+        assert "get_stock with that code" in fallback
 
 
 def test_seat_count_is_not_appended_to_a_named_model_or_seating_query() -> None:

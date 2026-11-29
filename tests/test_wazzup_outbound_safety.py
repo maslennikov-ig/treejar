@@ -6,7 +6,7 @@ import os
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -20,10 +20,13 @@ from sqlalchemy.schema import CreateSchema
 
 from src.core.config import settings
 from src.integrations.messaging.wazzup import WazzupProvider
+from src.models.admin_action_audit import AdminActionAudit
 from src.models.conversation import Conversation
 from src.models.conversation_summary import ConversationSummary
+from src.models.escalation import Escalation
 from src.models.message import Message
 from src.models.outbound_message import OutboundMessageAudit
+from src.models.shadow_webhook_event import ShadowWebhookEvent
 from src.models.system_config import SystemConfig
 from src.services.outbound_audit import (
     send_wazzup_media_with_audit,
@@ -349,6 +352,9 @@ async def local_pg_db() -> AsyncIterator[AsyncSession]:
                     OutboundMessageAudit,
                     Message,
                     ConversationSummary,
+                    Escalation,
+                    ShadowWebhookEvent,
+                    AdminActionAudit,
                 ):
                     await connection.run_sync(model.__table__.create)
                 async with AsyncSession(
@@ -690,3 +696,96 @@ async def test_status_update_accepts_db_and_legacy_timestamps(
     )
     assert row.status == "read"
     assert row.status_updated_at == datetime(2026, 8, 28, 12, 2, tzinfo=UTC)
+
+
+@pytest.mark.asyncio
+async def test_shadow_echo_ownership_is_scoped_to_channel_and_latest_release(
+    local_pg_db: AsyncSession,
+) -> None:
+    from src.services.chat import _manager_takeover_active
+
+    db = local_pg_db
+    conv = await db.get(Conversation, CONVERSATION)
+    assert conv is not None
+    start = datetime(2026, 11, 27, 7, 47, 37, 630000)
+    conv.created_at = start
+    echo = ShadowWebhookEvent(
+        message_id="external",
+        source_ip="local",
+        channel_id=CHANNEL,
+        chat_id=PHONE,
+        status="delivered",
+        is_echo=True,
+        raw_message={},
+        text="Sales manager here",
+        created_at=start - timedelta(minutes=2),
+    )
+    db.add(echo)
+    redis = AsyncMock()
+    redis.llen.return_value = 0
+
+    async def taken_over() -> bool:
+        await db.flush()
+        return await _manager_takeover_active(redis, db, queue_token="test", conv=conv)
+
+    assert not await taken_over()  # Before the fresh conversation.
+    echo.created_at = start + timedelta(minutes=1)
+    echo.channel_id = FOREIGN
+    assert not await taken_over()
+    echo.channel_id = CHANNEL
+    echo.created_at = start + timedelta(milliseconds=190)
+    echo.provider_timestamp = "2026-11-27T07:47:00.002Z"
+    assert await taken_over()
+    reset_at = start + timedelta(minutes=2)
+    conv.metadata_ = {
+        "inbound_channel_id": CHANNEL,
+        "reset_at": reset_at.isoformat() + "Z",
+    }
+    assert not await taken_over()
+    echo.created_at = reset_at + timedelta(minutes=1)
+    assert not await taken_over()  # Replayed callback from a prior provider minute.
+    echo.provider_timestamp = None
+    assert await taken_over()
+
+    released = echo.created_at + timedelta(minutes=1)
+    db.add(
+        AdminActionAudit(
+            action="conversation.update",
+            entity_type="conversation",
+            entity_id=str(conv.id),
+            created_at=released.replace(tzinfo=UTC),
+            before={"escalation_status": "manual_takeover"},
+            after={"escalation_status": "none"},
+        )
+    )
+    assert not await taken_over()
+    echo.provider_timestamp = echo.created_at.isoformat() + "Z"
+    echo.created_at = released + timedelta(days=1)
+    assert not await taken_over()  # Late delivery of a pre-release manager message.
+    echo.provider_timestamp = str(int(echo.created_at.replace(tzinfo=UTC).timestamp()))
+    assert await taken_over()
+
+    db.add(
+        Escalation(
+            conversation_id=conv.id,
+            reason="sales",
+            status="resolved",
+            updated_at=echo.created_at + timedelta(minutes=1),
+        )
+    )
+    assert not await taken_over()
+    echo.created_at += timedelta(days=1)
+    echo.provider_timestamp = None
+    assert await taken_over()
+    db.add(
+        Message(
+            conversation_id=conv.id,
+            role="assistant",
+            model="manager_reply",
+            content="reply",
+            created_at=echo.created_at + timedelta(minutes=1),
+        )
+    )
+    assert not await taken_over()
+    echo.created_at += timedelta(minutes=2)
+    assert await taken_over()

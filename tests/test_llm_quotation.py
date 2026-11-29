@@ -60,6 +60,14 @@ def test_inventory_contact_payload_preserves_delivery_address() -> None:
     assert payload["shipping_address"] == payload["billing_address"]
 
 
+def _priced_chair_db() -> AsyncMock:
+    db = AsyncMock()
+    result = MagicMock()
+    result.scalar_one_or_none.return_value = SimpleNamespace(sku="CHAIR-1", price=150.0)
+    db.execute.return_value = result
+    return db
+
+
 def _quotation_idempotency_context() -> tuple[MagicMock, AsyncMock, AsyncMock]:
     mock_inventory = AsyncMock()
     mock_inventory.get_stock_bulk_fresh.return_value = [
@@ -115,11 +123,7 @@ def _quotation_idempotency_context() -> tuple[MagicMock, AsyncMock, AsyncMock]:
         escalation_status="none",
         metadata_=_quote_metadata(),
     )
-    mock_db = AsyncMock()
-    mock_db.flush = AsyncMock()
-    execute_result = MagicMock()
-    execute_result.scalar_one_or_none.return_value = None
-    mock_db.execute.return_value = execute_result
+    mock_db = _priced_chair_db()
 
     deps = MagicMock(spec=SalesDeps)
     deps.stock_snapshots = {}
@@ -222,6 +226,10 @@ async def test_create_quotation_never_reissues_an_unchanged_sent_quotation() -> 
             "status": "pending",
             "items": [{"sku": "chair-1", "quantity": 2}],
         }
+        # Delisting the chair does not change an already-issued document.
+        ctx.deps.db.execute.return_value.scalar_one_or_none.return_value.is_active = (
+            False
+        )
         # Letter case of the SKU is not a change to the document.
         again = await create_quotation(ctx, [QuotationItem(sku="chair-1", quantity=2)])
 
@@ -681,11 +689,7 @@ async def test_create_quotation_preserves_real_sale_order_identifiers_from_flat_
     )
     mock_redis = AsyncMock()
     mock_redis.setex = AsyncMock()
-    mock_db = AsyncMock()
-    mock_db.flush = AsyncMock()
-    execute_result = MagicMock()
-    execute_result.scalar_one_or_none.return_value = None
-    mock_db.execute.return_value = execute_result
+    mock_db = _priced_chair_db()
 
     deps = MagicMock(spec=SalesDeps)
     deps.stock_snapshots = {}
@@ -770,11 +774,7 @@ async def test_create_quotation_keeps_draft_only_when_sale_order_number_missing(
     )
     mock_redis = AsyncMock()
     mock_redis.setex = AsyncMock()
-    mock_db = AsyncMock()
-    mock_db.flush = AsyncMock()
-    execute_result = MagicMock()
-    execute_result.scalar_one_or_none.return_value = None
-    mock_db.execute.return_value = execute_result
+    mock_db = _priced_chair_db()
 
     deps = MagicMock(spec=SalesDeps)
     deps.stock_snapshots = {}
@@ -896,8 +896,7 @@ async def test_create_quotation_without_company_email_uses_temp_customer(
     )
     mock_redis = AsyncMock()
     mock_redis.setex = AsyncMock()
-    mock_db = AsyncMock()
-    mock_db.flush = AsyncMock()
+    mock_db = _priced_chair_db()
 
     deps = MagicMock(spec=SalesDeps)
     deps.stock_snapshots = {}
@@ -964,7 +963,7 @@ async def test_create_quotation_inventory_contact_failure_stays_autonomous(
         metadata_=_quote_metadata(),
     )
     mock_redis = AsyncMock()
-    mock_db = AsyncMock()
+    mock_db = _priced_chair_db()
 
     deps = MagicMock(spec=SalesDeps)
     deps.stock_snapshots = {}

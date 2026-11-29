@@ -2334,6 +2334,13 @@ VAT_MATH_CONTRACT = (
 """tj-asty.1/.3. The arithmetic is the tool's; the reply only restates it."""
 
 
+_EXACT_SKU_STOCK_CHECK = (
+    "If the customer supplied an exact model code and asks about availability, "
+    "call get_stock with that code before concluding the item is unavailable "
+    "or offering substitutes. Catalog discovery alone cannot settle warehouse stock."
+)
+
+
 def _product_search_response_contract(
     *,
     match_kind: Literal["exact", "generic", "nearby", "missing", "empty"] = "exact",
@@ -2443,6 +2450,9 @@ def _product_search_response_contract(
             "Tie one verified fact to the stated need and end with one concrete next action.",
         ]
 
+    if match_kind in {"empty", "missing", "nearby"}:
+        contract_parts.append(_EXACT_SKU_STOCK_CHECK)
+
     if target_coverage_complete is not None:
         contract_parts.append(
             "Do not call a configuration viable unless it covers the full target; "
@@ -2479,13 +2489,15 @@ def _search_budget_fallback_contract(*, prior_results_seen: bool) -> str:
             "Do not say that you lack catalog access or that you cannot browse the catalog. "
             "Use the product results already returned in this conversation. "
             "If the exact match is still missing, say that honestly. Offer only alternatives "
-            "consistent with the customer's stated requirements and ask at most one narrow clarifying question."
+            "consistent with the customer's stated requirements and ask at most one narrow clarifying question. "
+            f"{_EXACT_SKU_STOCK_CHECK}"
         )
 
     return (
         "Product search budget for this customer message is exhausted and no exact match was found. "
         "Do not search again. Be honest that no exact match was found, and offer nearby alternatives only "
-        "if they meet the customer's essential requirements, and ask at most one narrow clarifying question."
+        "if they meet the customer's essential requirements, and ask at most one narrow clarifying question. "
+        f"{_EXACT_SKU_STOCK_CHECK}"
     )
 
 

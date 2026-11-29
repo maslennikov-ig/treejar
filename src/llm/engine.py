@@ -224,7 +224,6 @@ from src.llm.response_policy import (
     render_reply,
 )
 from src.llm.response_runtime import (
-    CommercialPriceDecision,
     LLMResponse,
     ProductMediaPayload,
     QuotationItem,
@@ -1705,12 +1704,10 @@ def _coerce_inventory_item(
     if not isinstance(sku, str) or not sku.strip():
         return None
 
-    rate = item.get("rate")
     stock_on_hand = item.get("stock_on_hand")
-    if rate is None or stock_on_hand is None:
+    if stock_on_hand is None:
         return None
     try:
-        item["rate"] = float(rate)
         if isinstance(stock_on_hand, bool):
             return None
         item["stock_on_hand"] = int(stock_on_hand)
@@ -1739,10 +1736,10 @@ def _float_or_none(value: Any) -> float | None:
 
 
 def _valid_catalog_price(catalog_product: Any | None) -> float | None:
-    if catalog_product is None:
+    if catalog_product is None or getattr(catalog_product, "is_active", None) is False:
         return None
     price = _float_or_none(getattr(catalog_product, "price", None))
-    if price is None or price <= 0:
+    if price is None or not math.isfinite(price) or price <= 0:
         return None
     return price
 
@@ -1796,48 +1793,11 @@ def _catalog_treejar_slug(catalog_product: Any | None, fallback_sku: str) -> str
     return fallback_sku
 
 
-def _commercial_price_decision(
-    *,
-    catalog_product: Any | None,
-    zoho_item: Mapping[str, Any],
-    segment: str,
-) -> CommercialPriceDecision:
+def _catalog_unit_price(catalog_product: Any | None, segment: str) -> float | None:
     from src.core.discounts import apply_discount
 
-    currency = _currency_for_price(catalog_product, zoho_item)
-    zoho_rate = _float_or_none(zoho_item.get("rate"))
-    catalog_raw_price = _valid_catalog_price(catalog_product)
-    catalog_price = (
-        apply_discount(catalog_raw_price, segment)
-        if catalog_raw_price is not None
-        else None
-    )
-
-    if catalog_price is not None and catalog_price > 0:
-        return CommercialPriceDecision(
-            unit_price=catalog_price,
-            currency=currency,
-            source="catalog",
-            catalog_price=catalog_price,
-            zoho_rate=zoho_rate,
-        )
-
-    if catalog_product is not None:
-        return CommercialPriceDecision(
-            unit_price=0.0,
-            currency=currency,
-            source="unavailable",
-            catalog_price=None,
-            zoho_rate=zoho_rate,
-        )
-
-    return CommercialPriceDecision(
-        unit_price=zoho_rate or 0.0,
-        currency=currency,
-        source="zoho",
-        catalog_price=None,
-        zoho_rate=zoho_rate,
-    )
+    price = _valid_catalog_price(catalog_product)
+    return apply_discount(price, segment) if price is not None else None
 
 
 async def _record_catalog_zoho_mismatch(
@@ -2327,11 +2287,15 @@ async def _record_catalog_price_unavailable(
         {
             "sku": str(getattr(catalog_product, "sku", sku)),
             "treejar_slug": _catalog_treejar_slug(catalog_product, sku),
-            "issue": "missing_or_invalid_catalog_price",
+            "issue": (
+                "inactive_catalog_item"
+                if getattr(catalog_product, "is_active", None) is False
+                else "missing_or_invalid_catalog_price"
+            ),
             "source": "treejar_catalog_price",
             "raw_catalog_price": raw_price,
             "detail": (
-                "Treejar catalog item has no valid customer-facing price; "
+                "No valid Treejar catalog price for this SKU; "
                 "Zoho rate was not used as fallback."
             ),
         },
@@ -3568,7 +3532,7 @@ async def search_products(
 @sales_agent.tool(sequential=True)
 @_track_sales_tool
 async def get_stock(ctx: RunContext[SalesDeps], sku: str) -> str | ToolReturn:
-    """Check the Zoho-confirmed exact stock level and unit price for a specific product SKU.
+    """Check warehouse stock for an exact SKU and its customer-facing catalog price when available.
 
     Args:
         sku: The exact SKU identifier of the product.
@@ -3616,46 +3580,35 @@ async def get_stock(ctx: RunContext[SalesDeps], sku: str) -> str | ToolReturn:
         if ctx.deps.crm_context
         else "Unknown"
     )
-    price_decision = _commercial_price_decision(
-        catalog_product=catalog_product,
-        zoho_item=stock_info,
-        segment=segment,
-    )
-    if price_decision.source == "unavailable" and catalog_product is not None:
-        await _record_catalog_price_unavailable(
-            ctx,
-            sku=sku,
-            catalog_product=catalog_product,
-        )
-        return _catalog_price_unavailable_customer_message(
-            language=str(getattr(ctx.deps.conversation, "language", "en"))
-        )
-
-    vat_text = unit_price_vat_text(
-        float(price_decision.unit_price), str(price_decision.currency)
-    )
-    if price_decision.source == "catalog":
-        price_text = (
-            "Customer-facing catalog price: "
-            f"{price_decision.unit_price:.2f} {price_decision.currency} ({vat_text})."
-        )
-    else:
-        price_text = (
-            "Zoho-confirmed price: "
-            f"{price_decision.unit_price:.2f} {price_decision.currency} ({vat_text})."
-        )
-
+    unit_price = _catalog_unit_price(catalog_product, segment)
     stock_text = (
         f"Zoho-confirmed stock for {sku}: {available_int} items available"
-        f"{_STOCK_SHORTFALL_NOTE}. {price_text}"
+        f"{_STOCK_SHORTFALL_NOTE}. Warehouse stock does not confirm showroom display or trial."
+    )
+    if unit_price is None:
+        await _record_catalog_price_unavailable(
+            ctx, sku=sku, catalog_product=catalog_product
+        )
+        return (
+            stock_text
+            + " "
+            + _catalog_price_unavailable_customer_message(
+                language=str(getattr(ctx.deps.conversation, "language", "en"))
+            )
+        )
+
+    currency = _currency_for_price(catalog_product, stock_info)
+    vat_text = unit_price_vat_text(unit_price, currency)
+    stock_text += (
+        f" Customer-facing catalog price: {unit_price:.2f} {currency} ({vat_text})."
     )
     stock_text += enrich_stock_answer(
         ctx.deps,
         sku=sku.strip(),
         catalog_product=catalog_product,
         zoho_name=str(stock_info.get("name") or ""),
-        unit_price=float(price_decision.unit_price),
-        currency=str(price_decision.currency),
+        unit_price=unit_price,
+        currency=currency,
         available=available_int,
     )
     if ctx.deps.product_results_seen:
@@ -4409,12 +4362,9 @@ async def _create_quotation(
         catalog_product = catalog_products[normalized_sku]
         assert zoho_item is not None  # All selected rows were verified above.
 
-        price_decision = _commercial_price_decision(
-            catalog_product=catalog_product,
-            zoho_item=zoho_item,
-            segment=segment,
-        )
-        if price_decision.source == "unavailable" and catalog_product is not None:
+        unit_price = _catalog_unit_price(catalog_product, segment)
+        if unit_price is None:
+            clear_pending_quotation(ctx.deps.conversation)
             await _record_catalog_price_unavailable(
                 ctx,
                 sku=item.sku,
@@ -4424,7 +4374,6 @@ async def _create_quotation(
                 language=str(getattr(ctx.deps.conversation, "language", "en"))
             )
 
-        unit_price = price_decision.unit_price
         total_price = unit_price * item.quantity
         subtotal += total_price
 

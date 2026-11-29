@@ -260,6 +260,8 @@ async def test_build_system_prompt_appends_immutable_evidence_grounding_policy()
     assert "project_samples [conditional]" in prompt
     assert "stock [tool_required]" in prompt
     assert "discount [manager_required]" in prompt
+    assert "payment links, invoices, card fees and payment confirmation" in prompt
+    assert "A successful escalation confirms the referral only" in prompt
     assert "use one verified tool, one useful clarification, or manager handoff" in (
         prompt
     )

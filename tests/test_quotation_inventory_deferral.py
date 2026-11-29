@@ -100,7 +100,9 @@ def _ctx(inventory: AsyncMock, *, source_message_id: str = "wa-msg-1") -> MagicM
     )
     db = AsyncMock()
     execute_result = MagicMock()
-    execute_result.scalar_one_or_none.return_value = None
+    execute_result.scalar_one_or_none.return_value = SimpleNamespace(
+        sku=_SKU, price=1200.0
+    )
     db.execute.return_value = execute_result
     deps = MagicMock(spec=SalesDeps)
     deps.stock_snapshots = {}
