@@ -1,9 +1,15 @@
 # Orchestrator Handoff
 
-Updated: 2026-11-29
+Updated: 2026-11-30
 Current branch: main
 Current stage id: tj-pdnm (Post-Pilot Stabilization, Optimization & Backlog Consolidation; `tj-pdnm.3`, `tj-pdnm.4`, `tj-pdnm.5` closed)
-Status: **PILOT WHATSAPP CHANNEL BLOCKED IN WAZZUP (`2026-11-29`)**. Noor remains enabled at `https://noor.starec.ai` on `anthropic/claude-sonnet-5.5` with `prose_guards_mode = "trust_model"`. The pilot monitor, shift reports, and `@adt_helper_bot` approval daemon run from `/opt/adt-ops` over SSH to `noor-server`.
+Status: **PILOT WHATSAPP CHANNEL BLOCKED IN WAZZUP (`2026-11-29`)**. Noor remains enabled at `https://noor.starec.ai` on `anthropic/claude-sonnet-5.5` with `prose_guards_mode = "trust_model"`. Autonomous Codex cron jobs and the `@adt_helper_bot` approval daemon were decommissioned on `2026-11-30`.
+
+## Pre-audit cleanup & hardening (`2026-11-30`)
+- Decommissioned autonomous Codex pilot monitor, shift-report crons, and `adt-helper-bot.service` on the ops host.
+- Cleaned stale agent/backup/dev artifacts from `/opt/noor` on `noor-server` (`.env.dev`, `.worktrees`, `.codex*`, `.claude`, `.agent`, `.beads`, `.impeccable`, `.superpowers`, `.mcp.json`, old hotfix dirs) and pruned non-runtime/internal files from the CI VPS release bundle in `.github/workflows/ci.yml`.
+- Gated `/api/v1/products/` (`GET /`, `POST /search`, `GET /{product_id}/similar`, `GET /{product_id}/cross-sell`) and `/api/v1/inventory/*` with `Depends(require_api_key)` while keeping `POST /api/v1/products/sync` gated by `Depends(require_admin_session)`.
+- Parameterized `POSTGRES_USER`, `POSTGRES_PASSWORD`, and `POSTGRES_DB` in `docker-compose.yml` from `.env` and switched the `runtime` container stage in `Dockerfile` to non-root `appuser` (`uid 10001`) with `HF_HOME=/cache/huggingface`.
 
 ## Nov 29 pilot channel outage (`tj-r62i`)
 
@@ -54,5 +60,5 @@ Recommended action: Monitor the read-only `snapshot-watch.py` observer on `noor-
 ## Starter prompt for next orchestrator
 Use $orchestrator-stage for Beads epic `tj-pdnm` (`tj-pdnm.1` / `tj-pdnm.2`). Read `.codex/orchestrator.toml`, `.codex/handoff.md`, and `bd show tj-pdnm` before acting; inspect `snapshot-watch` output on `noor-server` and live `noor_chat_latency` telemetry before any delta activation.
 
-docs-reviewed: updated - current pilot handoff covers Nov 28 channel visibility, Nov 27 sales follow-ups and the matching Noor checks.
+docs-reviewed: updated - `.codex/handoff.md` updated for 2026-11-30 cleanup, ops decommission, and API/container hardening.
 graph-reviewed: no-change-needed - no enabled task-owned graph; ordinary code navigation used.

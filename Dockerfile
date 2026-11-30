@@ -63,6 +63,8 @@ RUN UV_NO_DEV=1 uv sync --locked --no-install-project
 # ============================================================
 FROM uv AS runtime
 
+ENV HF_HOME=/cache/huggingface
+
 COPY --from=deps /app/.venv /app/.venv
 
 COPY pyproject.toml uv.lock README.md ./
@@ -95,6 +97,13 @@ RUN chmod +x /entrypoint.sh
 # new SHA does not invalidate the layers above it.
 COPY README.md .release-sha* ./
 
+RUN groupadd --gid 10001 --system appuser \
+    && useradd --uid 10001 --gid 10001 --system --create-home appuser \
+    && mkdir -p /cache/huggingface \
+    && chown -R appuser:appuser /app /cache/huggingface
+
+USER appuser
+
 EXPOSE 8000
 
 ENTRYPOINT ["/entrypoint.sh"]
@@ -104,6 +113,8 @@ CMD ["web"]
 # Stage 5: Test runner (extends runtime with dev dependencies)
 # ============================================================
 FROM runtime AS test
+
+USER root
 
 RUN uv sync --locked --all-extras --dev
 

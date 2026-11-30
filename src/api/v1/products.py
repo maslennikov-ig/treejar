@@ -9,13 +9,13 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.api.deps import get_db, require_api_key
 from src.api.v1.admin import (
     record_best_effort_admin_audit,
     record_catalog_sync_status,
     require_admin_session,
 )
 from src.core.config import settings
-from src.core.database import get_db
 from src.models.product import Product
 from src.schemas import (
     PaginatedResponse,
@@ -51,6 +51,7 @@ async def list_products(
     page_size: int = Query(20, ge=1, le=100),
     category: str | None = None,
     db: AsyncSession = Depends(get_db),
+    _: str = Depends(require_api_key),
 ) -> PaginatedResponse[ProductRead]:
     """List products with optional category filter."""
     stmt = select(Product).where(Product.is_active.is_(True))
@@ -90,6 +91,7 @@ async def search_products(
     body: ProductSearchQuery,
     db: AsyncSession = Depends(get_db),
     embedding_engine: EmbeddingEngine = Depends(get_embedding_engine),
+    _: str = Depends(require_api_key),
 ) -> ProductSearchResult:
     """Semantic product search (for AI assistant)."""
     try:
@@ -171,6 +173,7 @@ async def get_similar(
     product_id: UUID,
     limit: int = Query(5, ge=1, le=20),
     db: AsyncSession = Depends(get_db),
+    _: str = Depends(require_api_key),
 ) -> list[dict[str, object]]:
     """Get similar products via pgvector cosine similarity."""
     from src.services.recommendations import get_similar_products
@@ -184,6 +187,7 @@ async def get_cross_sell_products(
     product_id: UUID,
     limit: int = Query(3, ge=1, le=10),
     db: AsyncSession = Depends(get_db),
+    _: str = Depends(require_api_key),
 ) -> list[dict[str, object]]:
     """Get cross-sell recommendations based on product's category."""
     from src.models.product import Product

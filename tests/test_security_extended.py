@@ -269,6 +269,45 @@ async def test_conversation_routes_reject_missing_or_wrong_internal_api_key(
 
 
 @pytest.mark.asyncio
+async def test_product_and_inventory_routes_reject_missing_or_wrong_internal_api_key(
+    restore_auth_settings: None,
+) -> None:
+    import uuid
+
+    from src.core.config import settings
+    from src.main import app
+
+    settings.app_env = "production"
+    settings.api_key = "internal-key"
+    product_id = str(uuid.uuid4())
+
+    protected_requests = [
+        ("GET", "/api/v1/products/", None),
+        ("POST", "/api/v1/products/search", {"query": "chair"}),
+        ("GET", f"/api/v1/products/{product_id}/similar", None),
+        ("GET", f"/api/v1/products/{product_id}/cross-sell", None),
+        ("GET", "/api/v1/inventory/stock/CHAIR-01", None),
+        ("GET", "/api/v1/inventory/stock/?skus=A", None),
+    ]
+
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as ac:
+        for method, url, payload in protected_requests:
+            missing = await ac.request(method, url, json=payload)
+            wrong = await ac.request(
+                method,
+                url,
+                json=payload,
+                headers={"X-API-Key": "wrong-key"},
+            )
+            assert missing.status_code == 403, f"{method} {url} without key"
+            assert missing.json()["detail"] == "Invalid or missing API key"
+            assert wrong.status_code == 403, f"{method} {url} with wrong key"
+            assert wrong.json()["detail"] == "Invalid or missing API key"
+
+
+@pytest.mark.asyncio
 async def test_wazzup_allowlist_blocks_disallowed_origin_without_queueing() -> None:
     import ipaddress
 

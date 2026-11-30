@@ -254,6 +254,42 @@ jobs:
           set -euo pipefail
           mkdir -p release
           git archive --format=tar HEAD | tar -x -C release
+          rm -rf \
+            release/.agent \
+            release/.agents \
+            release/.beads \
+            release/.claude \
+            release/.codex \
+            release/.github \
+            release/.gitignore \
+            release/.env.example \
+            release/.impeccable \
+            release/.superpowers \
+            release/AGENTS.md \
+            release/CLAUDE.md \
+            release/GEMINI.md \
+            release/PROMPT.md \
+            release/START-WINDOWS.md \
+            release/CHANGELOG.md \
+            release/RELEASE_NOTES.md \
+            release/docker-compose.test.yml \
+            release/output \
+            release/tests
+          if [ -d release/docs ]; then
+            find release/docs -mindepth 1 -maxdepth 1 \
+              ! -name 'faq.md' \
+              ! -name '04-sales-dialogue-guidelines.md' \
+              ! -name '05-company-values.md' \
+              ! -name '08-manager-evaluation-criteria.md' \
+              ! -name 'metrics.md' \
+              -exec rm -rf {} +
+          fi
+          if [ -d release/scripts ]; then
+            find release/scripts -mindepth 1 -maxdepth 1 \
+              ! -name 'entrypoint.sh' \
+              ! -name 'docker-maintenance.sh' \
+              -exec rm -rf {} +
+          fi
           printf '%s\n' "$GITHUB_SHA" > release/.release-sha
           printf '%s\n' "$GITHUB_RUN_ID" > release/.release-run-id
           tar -czf treejar-release.tar.gz -C release .

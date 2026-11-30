@@ -241,3 +241,37 @@ def test_ci_full_test_command_contract_rejects_narrowed_command() -> None:
 
     with pytest.raises(AssertionError):
         _assert_test_job_fetches_full_history(workflow)
+
+
+def test_ci_deploy_package_prunes_non_runtime_files() -> None:
+    workflow = _load_ci_workflow()
+    package_steps = [
+        step
+        for step in workflow["jobs"]["deploy"]["steps"]
+        if step.get("name") == "Package release artifact"
+    ]
+
+    assert len(package_steps) == 1
+    script = package_steps[0]["run"]
+
+    for removed_path in (
+        "release/.codex",
+        "release/.github",
+        "release/tests",
+        "release/AGENTS.md",
+        "release/CLAUDE.md",
+        "release/GEMINI.md",
+    ):
+        assert removed_path in script
+
+    for kept_doc in (
+        "faq.md",
+        "04-sales-dialogue-guidelines.md",
+        "05-company-values.md",
+        "08-manager-evaluation-criteria.md",
+        "metrics.md",
+    ):
+        assert kept_doc in script
+
+    assert "entrypoint.sh" in script
+    assert "docker-maintenance.sh" in script

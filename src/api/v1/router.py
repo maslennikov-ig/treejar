@@ -50,7 +50,12 @@ api_v1_router.include_router(
     tags=["CRM"],
     dependencies=[Depends(require_api_key)],
 )
-api_v1_router.include_router(inventory.router, prefix="/inventory", tags=["Inventory"])
+api_v1_router.include_router(
+    inventory.router,
+    prefix="/inventory",
+    tags=["Inventory"],
+    dependencies=[Depends(require_api_key)],
+)
 api_v1_router.include_router(
     quality.router,
     prefix="/quality",
