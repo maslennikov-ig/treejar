@@ -29,6 +29,7 @@ from src.quality.manager_job import evaluate_escalated_conversations
 from src.rag.embeddings import EmbeddingEngine
 from src.services.chat import INBOUND_BATCH_MAX_TRIES, process_incoming_batch
 from src.services.followup import run_automatic_followups, run_feedback_requests
+from src.services.hub_agent import process_hub_suggest
 from src.services.metrics import calculate_and_store_metrics
 from src.services.notifications import run_daily_summary
 from src.services.proposal_followup import run_proposal_followups
@@ -175,9 +176,13 @@ def build_worker_functions() -> list[Any]:
         if settings.wazzup_webhook_guard_enabled
         else []
     )
+    # Answers Treejar Hub `suggest` events (services/hub_agent.py). It never
+    # sends to WhatsApp itself, so it is safe in every runtime mode.
+    hub_suggest = func(process_hub_suggest, max_tries=1, keep_result=0)
     if settings.test_channel_restore_mode:
         return [
             inbound,
+            hub_suggest,
             quotation_retry,
             func(refresh_conversation_summary),
             stock_snapshot,
@@ -193,6 +198,7 @@ def build_worker_functions() -> list[Any]:
         sync_products_from_treejar_catalog,
         sync_products_from_zoho,
         inbound,
+        hub_suggest,
         quotation_retry,
         refresh_conversation_summary,
         run_automatic_followups,

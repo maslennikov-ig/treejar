@@ -23,6 +23,7 @@ from src.models.system_config import SystemConfig
 from src.schemas.common import DealStatus, SalesStage
 from src.services.customer_language import is_arabic_customer_language
 from src.services.escalation_state import allows_automatic_followup
+from src.services.hub_agent import HUB_CHANNEL
 from src.services.outbound_audit import (
     deterministic_crm_message_id,
     send_wazzup_template_with_audit,
@@ -647,6 +648,10 @@ async def _run_legacy_inactive_followups(db: Any, now: datetime.datetime) -> Non
             Conversation.updated_at >= min_time,
             Conversation.updated_at < max_time,
             Conversation.escalation_status.in_(eligible_statuses),
+            # Dialogues that run through Treejar Hub are answered and followed
+            # up from Hub; Noor never writes to those customers on its own.
+            func.coalesce(Conversation.metadata_["inbound_channel_id"].as_string(), "")
+            != HUB_CHANNEL,
         )
 
         result = await db.execute(stmt)

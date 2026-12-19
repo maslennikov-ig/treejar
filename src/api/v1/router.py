@@ -12,6 +12,7 @@ from src.api.v1 import (
     conversations,
     crm,
     health,
+    hub_agent,
     inventory,
     manager_reviews,
     notifications,
@@ -27,6 +28,7 @@ api_v1_router = APIRouter()
 
 api_v1_router.include_router(health.router, tags=["Health"])
 api_v1_router.include_router(webhook.router, prefix="/webhook", tags=["Webhook"])
+api_v1_router.include_router(hub_agent.router, prefix="/hub", tags=["Hub"])
 api_v1_router.include_router(
     conversations.router,
     prefix="/conversations",

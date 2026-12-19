@@ -2661,6 +2661,12 @@ async def inject_system_prompt(ctx: RunContext[SalesDeps]) -> str:
         )
         base_prompt += f"\n\n[RUNTIME DIRECTIVES]\n{directives_block}\n"
 
+    from src.services.hub_agent import hub_directives
+
+    if hub_rules := hub_directives():
+        hub_block = "\n".join(f"- {directive}" for directive in hub_rules)
+        base_prompt += f"\n\n[TREEJAR HUB RULES]\n{hub_block}\n"
+
     if pending_quote := pending_quotation_directive(ctx.deps):
         base_prompt += f"\n\n[PENDING QUOTATION]\n- {pending_quote}\n"
 
@@ -4099,6 +4105,16 @@ def _quotation_stock_shortfall_message(
 async def _create_quotation(
     ctx: RunContext[SalesDeps], items: list[QuotationItem]
 ) -> str:
+    from src.services.hub_agent import record_hub_handoff
+
+    if record_hub_handoff("quotation requested"):
+        # A Hub turn must not write to Zoho or send a PDF: the salesperson
+        # prepares the quotation from Hub.
+        return (
+            "No quotation was created: in this channel quotations are prepared "
+            "by our manager. Tell the customer that our manager will prepare "
+            "the quotation and reply right here."
+        )
     require_resolved_customer_writes(ctx)
     if active_non_sales_inquiry(ctx.deps.conversation.metadata_):
         return (

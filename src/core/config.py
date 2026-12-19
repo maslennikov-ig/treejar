@@ -166,6 +166,14 @@ class Settings(BaseSettings):
     # API key for internal endpoints (referrals, reports, notifications)
     api_key: str = ""
 
+    # Treejar Hub (hub.starec.ai) agent adapter — see services/hub_agent.py.
+    # hub_agent_token: the key Hub sends to Noor; hub_api_key: the key Noor
+    # sends to Hub. Off unless enabled and both keys are set.
+    hub_agent_enabled: bool = False
+    hub_agent_token: str = ""
+    hub_api_key: str = ""
+    hub_api_url: str = "https://hub.starec.ai"
+
     # Domain (optional, for HTTPS)
     domain: str = ""
 
