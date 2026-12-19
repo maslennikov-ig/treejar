@@ -361,13 +361,16 @@ async def test_job_is_off_without_keys_and_posts_the_reply_to_hub() -> None:
     }
 
 
-def test_worker_runs_the_hub_job_in_every_mode() -> None:
+def test_worker_runs_the_hub_job_outside_restore_mode() -> None:
     from src import worker
 
-    for restore in (False, True):
+    def names(restore: bool) -> list[str]:
         with patch.object(settings, "test_channel_restore_mode", restore):
-            names = [
+            return [
                 getattr(f, "name", getattr(f, "__name__", ""))
                 for f in worker.build_worker_functions()
             ]
-        assert HUB_JOB in names
+
+    assert HUB_JOB in names(False)
+    # restore mode keeps its fixed allowlist (scripts/vps-deploy.sh enforces it)
+    assert HUB_JOB not in names(True)

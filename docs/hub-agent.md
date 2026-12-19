@@ -39,6 +39,9 @@ the customer record (`conversation.customerMemory`) are added to the prompt as
 | `HUB_API_KEY` | key Noor sends to Hub (`hubag_…`, shown once in Hub) |
 | `HUB_API_URL` | Hub address, default `https://hub.starec.ai` |
 
+The Hub job is not registered in test-channel restore mode (`TEST_CHANNEL_RESTORE_MODE`),
+which keeps its own fixed job list.
+
 The Wazzup path is independent: `bot_enabled` stays off while Noor works through
 Hub, otherwise a customer could get two answers.
 

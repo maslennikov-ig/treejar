@@ -176,13 +176,13 @@ def build_worker_functions() -> list[Any]:
         if settings.wazzup_webhook_guard_enabled
         else []
     )
-    # Answers Treejar Hub `suggest` events (services/hub_agent.py). It never
-    # sends to WhatsApp itself, so it is safe in every runtime mode.
+    # Answers Treejar Hub `suggest` events (services/hub_agent.py). Not part
+    # of test-channel restore mode: that mode keeps its own fixed job list,
+    # which scripts/vps-deploy.sh enforces.
     hub_suggest = func(process_hub_suggest, max_tries=1, keep_result=0)
     if settings.test_channel_restore_mode:
         return [
             inbound,
-            hub_suggest,
             quotation_retry,
             func(refresh_conversation_summary),
             stock_snapshot,
