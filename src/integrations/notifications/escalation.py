@@ -55,6 +55,13 @@ async def notify_manager_escalation(
     Returns:
         Whether Telegram accepted the alert.
     """
+    from src.services.hub_agent import record_hub_handoff
+
+    if record_hub_handoff(reason):
+        # A Hub turn: Hub notifies the salesperson on duty itself and assigns
+        # the dialogue, so there is no Telegram alert and no escalation pause.
+        return False
+
     phone_display = (
         conversation.phone
         if conversation.phone.startswith("+")
