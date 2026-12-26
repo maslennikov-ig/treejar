@@ -380,6 +380,12 @@ async def generate_reply(
     await db.commit()
     if messaging.attempts:
         logger.warning("Hub turn tried to send via WhatsApp: %s", messaging.attempts)
+    if str(getattr(response, "model", "") or "").endswith("|error"):
+        # The model call failed and the engine substituted its stock apology.
+        # In WhatsApp that apology is the lesser evil; in Hub it would sit next
+        # to a working agent's answer or be auto-sent, so stay silent instead.
+        logger.warning("Hub turn failed in the engine; no suggestion sent")
+        return None
     text = _format_for_whatsapp(str(getattr(response, "text", "") or "")).strip()
     if not text:
         return None
