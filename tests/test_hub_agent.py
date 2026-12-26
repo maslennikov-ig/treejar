@@ -274,6 +274,33 @@ async def test_zoho_is_read_only_and_messaging_sends_nothing() -> None:
     assert messaging.attempts == ["send_text", "send_media"]
 
 
+async def test_engine_failure_apology_is_not_sent_to_hub() -> None:
+    conv = SimpleNamespace(id="conv-1", customer_name=None)
+
+    async def failed_process_message(**kwargs: Any) -> Any:
+        return SimpleNamespace(
+            text="I apologize, but I am experiencing a temporary issue.",
+            model="anthropic/claude|error",
+        )
+
+    zoho_cm = MagicMock()
+    zoho_cm.__aenter__ = AsyncMock(return_value=MagicMock())
+    zoho_cm.__aexit__ = AsyncMock(return_value=False)
+    with (
+        patch.object(
+            hub_agent, "find_or_create_conversation", AsyncMock(return_value=conv)
+        ),
+        patch("src.llm.engine.process_message", failed_process_message),
+        patch(
+            "src.integrations.inventory.zoho_inventory.ZohoInventoryClient",
+            return_value=zoho_cm,
+        ),
+        patch("src.rag.embeddings.EmbeddingEngine", MagicMock()),
+    ):
+        suggestion = await hub_agent.generate_reply(FakeDb(), AsyncMock(), SUGGEST)  # type: ignore[arg-type]
+    assert suggestion is None
+
+
 async def test_reply_goes_back_to_hub_not_to_whatsapp() -> None:
     conv = SimpleNamespace(id="conv-1", customer_name=None)
     seen: dict[str, Any] = {}
